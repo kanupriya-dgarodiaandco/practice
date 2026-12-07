@@ -71,6 +71,9 @@ label{display:block;font-size:12px;color:var(--mute);margin:10px 0 4px}
 .back{border:0;background:transparent;color:var(--navy);font:inherit;padding:10px 0 0;cursor:pointer}
 .stepper{display:flex;gap:3px;margin:6px 0 10px}.stepper i{flex:1;height:4px;border-radius:2px;background:var(--line)}.stepper i.on{background:var(--navy)}
 .kv{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;margin:8px 0}.kv span{display:block;font-size:12px;color:var(--mute)}
+.tick{width:26px;height:26px;border-radius:50%;border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--mute);flex:none}.tick.on{background:var(--ok);border-color:var(--ok);color:#fff}.tick.next{border-color:var(--gold);color:var(--gold);font-weight:600}
+.hb{flex:1;height:8px;background:var(--line);border-radius:4px;overflow:hidden;min-width:40px}.hb i{display:block;height:100%;background:var(--navy)}.hb.lo i{background:var(--bad)}
+.pill{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .checks{display:flex;flex-wrap:wrap;gap:8px}.chk{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:6px 12px 6px 8px;font-size:13px;margin:0;color:var(--ink);cursor:pointer;background:var(--surf)}.chk input{width:auto;margin:0}
 .notice{background:var(--gold-soft);border:1px solid var(--gold);border-radius:8px;padding:10px 12px;font-size:13px;margin:10px 0}
 .notice.bad{background:var(--bad-soft);border-color:var(--bad)}
@@ -118,22 +121,31 @@ const OFFICES=["Kolkata","Port Blair","Chandigarh"];
 const tone=s=>s==="Filed / Completed"||s==="Closed"?"ok":s==="Ready for review"||s==="Under review"?"gold":s==="Awaiting documents"?"warn":"";
 const daysTo=d=>Math.round((new Date(d+'T00:00:00')-new Date(today()+'T00:00:00'))/86400000);
 
-const S={uid:null,me:null,staff:{},clients:{},jobs:{},time:[],isPartner:false,tab:'Today',openJob:null,openClient:null,sel:null,filter:'Open',ready:false,channel:null};
+const S={uid:null,me:null,staff:{},clients:{},jobs:{},time:[],isPartner:false,tab:'Today',openJob:null,openClient:null,openBill:null,openTender:null,openStaff:null,sel:null,filter:'Open',period:'This week',tf:null,steps:{},defs:{},bills:[],tenders:[],fees:{},email:null,ready:false,channel:null};
 
 // ---------- data ----------
 async function loadAll(){
   const from=addDays(today(),-45);
-  const [st,cl,jb,tm]=await Promise.all([
+  const [st,cl,jb,tm,sp,sd,bl,tn,fe]=await Promise.all([
     sb.from('staff').select('*'),
     sb.from('clients').select('*').eq('active',true),
     sb.from('jobs').select('*'),
-    sb.from('time_entries').select('*').gte('date',from)
+    sb.from('time_entries').select('*').gte('date',from),
+    sb.from('job_steps').select('*'),
+    sb.from('step_defs').select('*').order('step'),
+    sb.from('bills').select('*'),
+    sb.from('tenders').select('*'),
+    sb.from('job_fees').select('*')
   ]);
   for(const r of [st,cl,jb,tm]) if(r.error) throw r.error;
-  S.staff={};st.data.forEach(s=>{S.staff[s.id]=s;});
+  S.staff={};st.data.forEach(x=>{S.staff[x.id]=x;});
   S.clients={};cl.data.forEach(c=>{S.clients[c.id]=c;});
   S.jobs={};jb.data.forEach(j=>{S.jobs[j.id]=j;});
   S.time=tm.data;
+  S.steps={};(sp.data||[]).forEach(x=>{(S.steps[x.job_id]=S.steps[x.job_id]||[]).push(x);});
+  S.defs={};(sd.data||[]).forEach(d=>{(S.defs[d.family]=S.defs[d.family]||[]).push(d);});
+  S.bills=bl.data||[];S.tenders=tn.data||[];
+  S.fees={};(fe.data||[]).forEach(f=>{S.fees[f.job_id]=f.fee;});
   const me=S.staff[S.uid];S.isPartner=!!(me&&me.role==='Partner');
 }
 function subscribe(){
@@ -160,75 +172,22 @@ function checked(box){return Array.from(box.querySelectorAll('input:checked')).m
 async function updateJob(id,patch){patch.updated_at=new Date().toISOString();const {error}=await sb.from('jobs').update(patch).eq('id',id);if(error){toast('Could not save');return false;}await refresh();return true;}
 
 // ---------- nav / render ----------
-function nav(){
-  const n=$('#nav');n.hidden=false;n.textContent='';
-  const tabs=S.isPartner?['Today','Jobs','Time','Team','Clients']:['Today','Jobs','Time'];
-  const ic={Today:'M4 5h16v14H4zM4 9h16',Jobs:'M5 6h14M5 12h14M5 18h9',Time:'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 4v4l3 2',Team:'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a5 5 0 0 1 10 0m0 0a5 5 0 0 1 8 0',Clients:'M4 20V8l8-5 8 5v12M9 20v-6h6v6'};
-  for(const t of tabs){const b=el('button',S.tab===t&&!S.openJob&&!S.openClient?'on':'');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="'+ic[t]+'"/></svg>';b.append(document.createTextNode(t));b.onclick=()=>{S.tab=t;S.openJob=null;S.openClient=null;render();};n.append(b);}
-}
-function render(){
-  if(!S.ready)return;
-  nav();const m=$('#main');m.textContent='';
-  if(S.openJob&&S.jobs[S.openJob])return jobDetail(m,S.jobs[S.openJob]);
-  if(S.openClient&&S.clients[S.openClient])return clientDetail(m,S.clients[S.openClient]);
-  ({Today:S.isPartner?partnerToday:staffToday,Jobs:jobsTab,Time:timeTab,Team:teamTab,Clients:clientsTab})[S.tab](m);
-}
-function jobRow(j,onclick){
-  const r=el('button','row');const left=el('div');left.style.minWidth='0';
-  left.append(el('div','t',j.client_name||''));left.append(el('div','m',j.service+(j.period?', '+j.period:'')+(S.isPartner?' · '+who(j):'')));
-  const p=el('span','pill '+tone(j.status),j.status);const pw=el('div');pw.style.marginTop='4px';pw.append(p);left.append(pw);
-  const right=el('div','r');
-  if(OPEN(j.status)&&j.due){const d=daysTo(j.due);right.textContent='Due '+fmt(j.due);right.style.color=d<0?'var(--bad)':d<=3?'var(--warn)':'';}
-  else if(j.filed_on)right.textContent='Done '+fmt(j.filed_on);
-  r.append(left,right);r.onclick=onclick;return r;
-}
-
 // ---------- Today ----------
-function partnerToday(m){
-  m.append(el('h1',null,greet()+', '+(S.me.name||'Partner').split(' ')[0]));
-  const open=sortedJobs(j=>OPEN(j.status));
-  const wk=open.filter(j=>j.due&&daysTo(j.due)<=7&&daysTo(j.due)>=0),over=open.filter(j=>j.due&&daysTo(j.due)<0),unas=open.filter(unassigned),rev=open.filter(j=>j.status==='Ready for review');
-  const td=today();let teamToday=0;const noTime=[];
-  for(const uid of Object.keys(S.staff)){const s=S.staff[uid];if(!s.active)continue;const mm=sumTime(uid,td,td);teamToday+=mm;if(mm===0&&s.role!=='Partner')noTime.push(uid);}
-  m.append(el('p','sub',open.length+' open jobs across the firm'));
-  const tiles=el('div','tiles');
-  for(const [n,l,c,go] of [[over.length,'overdue',over.length?'bad':'','Overdue'],[wk.length,'due in 7 days',wk.length?'warn':'','Due in 7 days'],[rev.length,'to review',rev.length?'warn':'','Ready for review'],[unas.length,'unassigned',unas.length?'warn':'','Unassigned'],[hrs(teamToday)+' h','team today','','_team'],[noTime.length,'no time today',noTime.length?'bad':'','_team']]){const t=el('button','tile '+c);t.append(el('div','n',String(n)),el('div','l',l));t.onclick=()=>{if(go==='_team'){S.tab='Team';}else{S.tab='Jobs';S.filter=go;}render();};tiles.append(t);}
-  m.append(tiles);
-  m.append(el('div','sec','Team today'));const tl=el('div','list');
-  const staffIds=Object.keys(S.staff).filter(u=>S.staff[u].active).sort((a,b)=>name(a).localeCompare(name(b)));
-  for(const uid of staffIds){const s=S.staff[uid];const r=el('div','row static');const L=el('div');L.append(el('div','t',s.name),el('div','m',s.role+' · '+(s.office||'')+' · '+open.filter(j=>isMine(j,uid)).length+' open jobs'));const R=el('div','r');const t=sumTime(uid,td,td);R.textContent=hm(t)+' today · '+hrs(sumTime(uid,addDays(td,-6),td))+' h week';if(t===0&&s.role!=='Partner')R.style.color='var(--bad)';r.append(L,R);tl.append(r);}
-  m.append(tl);
-  if(rev.length){m.append(el('div','sec','Waiting for your review'));const l=el('div','list');rev.forEach(j=>l.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(l);}
-  m.append(el('div','sec','Overdue and due this week'));const dl=el('div','list');const dd=over.concat(wk);
-  if(!dd.length)dl.append(el('div','empty','Nothing overdue or due this week.'));dd.forEach(j=>dl.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(dl);
-}
-function staffToday(m){
-  m.append(el('h1',null,greet()+', '+(S.me.name||'there').split(' ')[0]));
-  const mine=sortedJobs(j=>OPEN(j.status)&&isMine(j,S.uid));
-  m.append(el('p','sub',mine.length+' jobs on your desk'));
-  const td=today();const t=sumTime(S.uid,td,td);
-  const card=el('button','row');card.style.background='var(--surf)';card.style.border='1px solid var(--line)';card.style.borderRadius='8px';
-  const L=el('div');L.append(el('div','big',hm(t)));L.append(el('div','m','of 8:00 today. Tap to log time.'));card.append(L);card.onclick=()=>{S.tab='Time';render();};m.append(card);
-  m.append(el('div','sec','Due soonest'));const l=el('div','list');
-  if(!mine.length)l.append(el('div','empty','No jobs assigned to you yet.'));
-  mine.slice(0,8).forEach(j=>l.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(l);
-}
-
 // ---------- Jobs ----------
 function jobsTab(m){
   m.append(el('h1',null,'Jobs'));
   m.append(el('p','sub',S.isPartner?'All jobs in the firm.':'Only jobs assigned to you.'));
   const chips=el('div','chips');
-  const filters=['Open','Overdue','Due in 7 days','Unassigned','Not started','Awaiting documents','In progress','Ready for review','Filed / Completed','All'];
+  const filters=['Open','Overdue','Due in 7 days','Step 1 Data','Step 2 Process','Step 3 File','Step 4 To billing','Step 5 Bill','Step 6 Payment','Unassigned','Closed','All'];
   for(const f of filters){const c=el('button','chip'+(S.filter===f?' on':''),f);c.onclick=()=>{S.filter=f;render();};chips.append(c);}
   m.append(chips);
-  if(S.isPartner){const b=el('button','btn ghost sm','+ New job');b.onclick=()=>newJobForm(m);m.append(b);}
+  if(canCreate()){const b=el('button','btn ghost sm','+ New job');b.onclick=()=>newJobForm(m);m.append(b);}
   const l=el('div','list');l.style.marginTop='10px';
   const list=sortedJobs(j=>(S.isPartner||isMine(j,S.uid))&&matchFilter(j));
   if(!list.length)l.append(el('div','empty','No jobs match.'));
   list.forEach(j=>l.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(l);
 }
-function matchFilter(j){const f=S.filter;if(f==='All')return true;if(f==='Open')return OPEN(j.status);if(f==='Overdue')return OPEN(j.status)&&j.due&&daysTo(j.due)<0;if(f==='Due in 7 days')return OPEN(j.status)&&j.due&&daysTo(j.due)>=0&&daysTo(j.due)<=7;if(f==='Unassigned')return OPEN(j.status)&&unassigned(j);return j.status===f;}
+function matchFilter(j){const f=S.filter;if(f==='All')return true;if(f==='Open')return isOpen(j);if(f==='Overdue')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)<0;if(f==='Due in 7 days')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)>=0&&daysTo(j.due)<=7;if(f==='Unassigned')return isOpen(j)&&unassigned(j);if(f==='Closed')return !isOpen(j);if(f.indexOf('Step ')===0)return isOpen(j)&&isChain(j)&&lastStep(j)+1===Number(f.slice(5,6));return j.status===f;}
 function newJobForm(m,presetClient){
   const f=el('div','form');f.style.marginTop='10px';
   const cl=Object.values(S.clients).sort((a,b)=>a.name.localeCompare(b.name));
@@ -248,16 +207,19 @@ function newJobForm(m,presetClient){
 function jobDetail(m,j){
   const back=el('button','back',S.openClient?'‹ '+(S.clients[S.openClient]||{}).name:'‹ Back');back.onclick=()=>{S.openJob=null;render();};m.append(back);
   const h=el('h1',null,j.client_name||'');h.style.cursor='pointer';h.title='Open client';h.onclick=()=>{S.openClient=j.client_id;S.openJob=null;render();};m.append(h);m.append(el('p','sub',j.service+(j.period?', '+j.period:'')));
-  const st=el('div','stepper');const idx=FLOW.indexOf(j.status);FLOW.forEach((s,i)=>st.append(el('i',i<=idx?'on':'')));m.append(st);
-  const kv=el('div','kv');for(const [k,v] of [['Status',j.status],['Due',fmt(j.due)],['Assigned to',who(j)],['Hours logged',hrs(jobMinutes(j.id))+' h']]){const d=el('div');d.append(el('span',null,k),document.createTextNode(v));kv.append(d);}m.append(kv);
+  const st=el('div','stepper');const idx=FLOW.indexOf(j.status);if(isChain(j)){for(let i=1;i<=6;i++)st.append(el('i',i<=lastStep(j)?'on':''));}else{FLOW.forEach((s,i)=>st.append(el('i',i<=idx?'on':'')));}m.append(st);
+  const kv=el('div','kv');for(const [k,v] of [['Stage',stepPill(j)[0]],['Due',fmt(j.due)],['Assigned to',who(j)],['Hours logged',hrs(jobMinutes(j.id))+' h']]){const d=el('div');d.append(el('span',null,k),document.createTextNode(v));kv.append(d);}m.append(kv);
+  if(isChain(j)){chainBlock(m,j);}else{
   const canMove=S.isPartner||isMine(j,S.uid);
   const next=FLOW[idx+1];const partnerOnly={'Ready for review':true,'Under review':true};
   if(next&&canMove){const allowed=S.isPartner||!partnerOnly[j.status];const b=el('button','btn','Move to '+next);b.disabled=!allowed;b.onclick=()=>setStatus(j,next);m.append(b);if(!allowed)m.append(el('div','note','Only a partner moves a job out of review.'));}
   if(idx>0&&S.isPartner){const b=el('button','btn ghost sm','Back to '+FLOW[idx-1]);b.style.marginLeft='8px';b.onclick=()=>setStatus(j,FLOW[idx-1]);m.append(b);}
+  }
   if(S.isPartner){
     m.append(el('div','sec','Assign'));const box=staffChecks('jd_assign',assignees(j));box.addEventListener('change',async()=>{const v=checked(box);if(await updateJob(j.id,{assignees:v,assign_hints:v.length?[]:hints(j)}))toast('Assigned');});m.append(box);
     if(hints(j).length)m.append(el('div','note','Waiting to attach: '+hints(j).join(', ')+'. Attaches when they first sign in.'));
     m.append(el('div','sec','Due date'));const dd=el('input');dd.type='date';dd.id='jd_due';dd.value=j.due||'';dd.onchange=async()=>{if(await updateJob(j.id,{due:dd.value}))toast('Due date saved');};m.append(dd);
+    partnerExtras(m,j);
   }
   m.append(el('div','sec','Log time on this job'));
   const row=el('div','btnrow');[15,30,60,120].forEach(mm=>{const b=el('button','btn ghost','+'+(mm>=60?mm/60+'h':mm+'m'));b.onclick=()=>addTime(j.id,mm,'');row.append(b);});m.append(row);
@@ -275,7 +237,7 @@ function timeTab(m){
   const big=el('div');big.style.cssText='display:flex;align-items:baseline;gap:10px;margin-top:14px';big.append(el('span','big',hm(t)),el('span','sub','of 8:00 today'));m.append(big);
   const bar=el('div','bar');const i=el('i');i.style.width=Math.min(100,t/480*100)+'%';i.style.background=t>=360?'var(--ok)':'var(--warn)';bar.append(i);m.append(bar);
   m.append(el('div','sec','1. Pick the job'));
-  const mine=sortedJobs(j=>OPEN(j.status)&&(isMine(j,S.uid)||S.isPartner));
+  const mine=sortedJobs(j=>isOpen(j)&&(isMine(j,S.uid)||S.isPartner));const wf=firstOf(S.uid);mine.sort((a,b)=>(waitingOwner(b)===wf)-(waitingOwner(a)===wf));
   const chips=el('div','chips');
   mine.slice(0,12).forEach(j=>{const c=el('button','chip'+(S.sel===j.id?' on':''),(j.client_name||'').split(' ').slice(0,2).join(' ')+' · '+j.service);c.onclick=()=>{S.sel=j.id;render();};chips.append(c);});
   const other=el('button','chip'+(S.sel==='_other'?' on':''),'Office / other');other.onclick=()=>{S.sel='_other';render();};chips.append(other);m.append(chips);
@@ -294,29 +256,292 @@ async function addTime(jobId,minutes,note){
 }
 
 // ---------- Team / Clients ----------
-function teamTab(m){
-  m.append(el('h1',null,'Team'));m.append(el('p','sub','Roles decide what each person sees. Partners see the whole firm.'));
-  const l=el('div','list');const ids=Object.keys(S.staff).sort((a,b)=>name(a).localeCompare(name(b)));
-  for(const uid of ids){const s=S.staff[uid];const r=el('div','row static');const L=el('div');L.append(el('div','t',s.name),el('div','m',(s.office||'')+' · '+hrs(sumTime(uid,addDays(today(),-6),today()))+' h this week'));
-    const R=el('div','r');const sel=el('select');sel.style.width='auto';sel.style.padding='4px 8px';sel.style.fontSize='13px';['Staff','Partner','Inactive'].forEach(o=>sel.append(el('option',null,o)));sel.value=s.active?s.role:'Inactive';
-    sel.onchange=async()=>{const v=sel.value;const patch=v==='Inactive'?{active:false}:{active:true,role:v};const {error}=await sb.from('staff').update(patch).eq('id',uid);if(error)toast('Could not save');else{toast('Saved');refresh();}};R.append(sel);r.append(L,R);l.append(r);}
-  m.append(l);
-}
 function clientsTab(m){
   m.append(el('h1',null,'Clients'));const cl=Object.values(S.clients).sort((a,b)=>a.name.localeCompare(b.name));m.append(el('p','sub',cl.length+' clients'));
   const f=el('div','form');f.append(lab('Add a client'));const n=el('input');n.id='c_name';n.placeholder='Client name';f.append(n);const o=el('select');o.id='c_office';OFFICES.forEach(x=>o.append(el('option',null,x)));o.style.marginTop='8px';f.append(o);
   const b=el('button','btn sm','Add');b.style.marginTop='8px';b.onclick=async()=>{if(!n.value.trim())return;const id='C'+String(cl.length+1).padStart(3,'0')+'-'+Math.random().toString(36).slice(2,5);const {error}=await sb.from('clients').insert({id,name:n.value.trim(),office:o.value,type:'Private',active:true});if(error)toast('Could not add');else{n.value='';toast('Client added');refresh();}};f.append(b);m.append(f);
-  const l=el('div','list');l.style.marginTop='10px';cl.forEach(c=>{const r=el('button','row');const L=el('div');L.append(el('div','t',c.name),el('div','m',(c.type||'')+' · '+(c.office||'')));const R=el('div','r',Object.values(S.jobs).filter(j=>j.client_id===c.id&&OPEN(j.status)).length+' open');r.append(L,R);r.onclick=()=>{S.openClient=c.id;render();};l.append(r);});m.append(l);
+  const l=el('div','list');l.style.marginTop='10px';cl.forEach(c=>{const r=el('button','row');const L=el('div');L.append(el('div','t',c.name),el('div','m',(c.type||'')+' · '+(c.office||'')));const R=el('div','r',Object.values(S.jobs).filter(j=>j.client_id===c.id&&isOpen(j)).length+' open');r.append(L,R);r.onclick=()=>{S.openClient=c.id;render();};l.append(r);});m.append(l);
 }
 function clientDetail(m,c){
   const back=el('button','back','‹ Clients');back.onclick=()=>{S.openClient=null;render();};m.append(back);
-  m.append(el('h1',null,c.name));m.append(el('p','sub',(c.type||'')+' · '+(c.office||'')));
-  const jobs=sortedJobs(j=>j.client_id===c.id);const open=jobs.filter(j=>OPEN(j.status));const done=jobs.filter(j=>!OPEN(j.status));
-  if(S.isPartner){const b=el('button','btn sm','+ New job for this client');b.onclick=()=>{const f=newJobForm(m,c.id);};m.append(b);}
+  m.append(el('h1',null,c.name));m.append(el('p','sub',(c.type||'')+' · '+(c.office||'')+(c.gst_freq==='QRMP'?' · GST quarterly (QRMP)':'')+(c.gstin?' · '+c.gstin:'')));
+  const jobs=sortedJobs(j=>j.client_id===c.id);const open=jobs.filter(j=>isOpen(j));const done=jobs.filter(j=>!isOpen(j));
+  if(canCreate()){const b=el('button','btn sm','+ New job for this client');b.onclick=()=>{const f=newJobForm(m,c.id);};m.append(b);}
   m.append(el('div','sec','Open jobs ('+open.length+')'));const l=el('div','list');if(!open.length)l.append(el('div','empty','No open jobs.'));open.forEach(j=>l.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(l);
   if(done.length){m.append(el('div','sec','Completed'));const l2=el('div','list');done.slice(0,10).forEach(j=>l2.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(l2);}
   const tt=S.time.filter(e=>jobs.some(j=>j.id===e.job_id)).reduce((s,e)=>s+(e.minutes||0),0);
   if(S.isPartner)m.append(el('div','note',hrs(tt)+' hours logged on this client in the last 45 days.'));
+}
+
+function nav(){
+  const n=$('#nav');n.hidden=false;n.textContent='';
+  const tabs=S.isPartner?['Today','Jobs','Team','Bills','More']:['Today','Jobs','Time','Bills'];
+  const ic={Today:'M4 5h16v14H4zM4 9h16',Jobs:'M5 6h14M5 12h14M5 18h9',Time:'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 4v4l3 2',Team:'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a5 5 0 0 1 10 0m0 0a5 5 0 0 1 8 0',Bills:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',More:'M5 12h.01M12 12h.01M19 12h.01'};
+  const cur=S.openStaff?'Team':S.openBill?'Bills':(S.isPartner&&['Tenders','Clients','Time'].indexOf(S.tab)>=0)||S.openTender?'More':S.tab;
+  for(const t of tabs){const b=el('button',cur===t?'on':'');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="'+ic[t]+'"/></svg>';b.append(document.createTextNode(t));b.onclick=()=>{clearOpen();S.tab=t;render();window.scrollTo(0,0);};n.append(b);}
+}
+function render(){
+  if(!S.ready)return;
+  nav();const m=$('#main');m.textContent='';
+  if(S.openJob&&S.jobs[S.openJob])return jobDetail(m,S.jobs[S.openJob]);
+  if(S.openClient&&S.clients[S.openClient])return clientDetail(m,S.clients[S.openClient]);
+  if(S.openBill){const b=S.bills.find(x=>x.id===S.openBill);if(b)return billDetail(m,b);}
+  if(S.openTender){const t=S.tenders.find(x=>x.id===S.openTender);if(t)return tenderDetail(m,t);}
+  if(S.openStaff&&S.staff[S.openStaff]&&S.isPartner)return staffDetail(m,S.openStaff);
+  const map={Today:S.isPartner?partnerToday:staffToday,Jobs:jobsTab,Time:timeTab,Team:teamTab,Clients:clientsTab,Bills:billsTab,More:moreTab,Tenders:tendersTab};
+  (map[S.tab]||map.Today)(m);
+}
+function jobRow(j,onclick,right){
+  const r=el('button','row');const left=el('div');left.style.minWidth='0';
+  left.append(el('div','t',j.client_name||''));left.append(el('div','m',j.service+(j.period?', '+j.period:'')));
+  const sp=stepPill(j);const p=el('span','pill '+sp[1],sp[0]);const pw=el('div');pw.style.marginTop='4px';pw.append(p);left.append(pw);
+  const R=el('div','r');
+  if(right!=null){R.textContent=right;const d=parseInt(right,10);if(/waiting/.test(right)&&d>=3)R.style.color='var(--warn)';}
+  else if(filingPending(j)&&j.due){const d=daysTo(j.due);R.textContent='Due '+fmt(j.due);R.style.color=d<0?'var(--bad)':d<=3?'var(--warn)':'';}
+  else if(j.filed_on)R.textContent='Filed '+fmt(j.filed_on);
+  r.append(left,R);r.onclick=onclick;return r;
+}
+// ---------- chain helpers ----------
+const COMPLIANCE=['GSTR-1','GSTR-3B','GSTR-7','TDS return','VAT return (CITCO)'];
+const AUDIT=['Government audit / accounts','Concurrent audit','Internal audit','Tax audit'];
+function family(s){return COMPLIANCE.indexOf(s)>=0?'compliance':AUDIT.indexOf(s)>=0?'audit':'other';}
+function stepsOf(j){return S.steps[j.id]||[];}
+function lastStep(j){return stepsOf(j).reduce((a,s)=>Math.max(a,s.step),0);}
+function defsOf(j){return S.defs[family(j.service)]||[];}
+function nextDef(j){const n=lastStep(j)+1;return defsOf(j).find(d=>d.step===n)||null;}
+function isChain(j){return defsOf(j).length>0;}
+function isOpen(j){return isChain(j)?(lastStep(j)<6&&j.status!=='Closed'):OPEN(j.status);}
+function filingPending(j){return isChain(j)?lastStep(j)<3:OPEN(j.status);}
+function firstOf(uid){return name(uid).trim().split(/\s+/)[0].toLowerCase();}
+function waitingOwner(j){const d=nextDef(j);return d?String(d.owner_hint).toLowerCase():null;}
+function pendingFor(uid){const f=firstOf(uid);return sortedJobs(j=>isOpen(j)&&(isChain(j)?waitingOwner(j)===f:isMine(j,uid)));}
+function waitSince(j){const st=stepsOf(j);return st.length?st.reduce((a,s)=>s.done_at>a?s.done_at:a,''):j.created_at;}
+function waitDays(j){return Math.max(0,Math.floor((Date.now()-new Date(waitSince(j)).getTime())/86400000));}
+function fmtTs(t){return new Date(t).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});}
+function inr(n){return '\u20B9'+Number(n||0).toLocaleString('en-IN');}
+function staffIdByFirst(f){return Object.keys(S.staff).find(u=>firstOf(u)===f)||null;}
+function canCreate(){return S.isPartner||['prakash','anand'].indexOf(firstOf(S.uid))>=0;}
+function canDelete(){return ['devashish@dgarodiaandco.com','kanupriya@dgarodiaandco.com'].indexOf(String(S.email||'').toLowerCase())>=0;}
+function clearOpen(){S.openJob=null;S.openClient=null;S.openBill=null;S.openTender=null;S.openStaff=null;}
+function field(f,label,id,type,val,ph){f.append(lab(label));const i=el('input');i.id=id;if(type)i.type=type;if(val!=null)i.value=val;if(ph)i.placeholder=ph;f.append(i);return i;}
+function check(f,label,id){const l=el('label','chk');l.style.marginTop='10px';const c=el('input');c.type='checkbox';c.id=id;l.append(c,document.createTextNode(' '+label));f.append(l);return c;}
+function stepPill(j){if(!isChain(j))return [j.status,tone(j.status)];const d=nextDef(j);if(!d||!isOpen(j))return ['Closed','ok'];return [d.step+'/6 '+d.label+' \u00B7 '+d.owner_hint,d.step>=5?'gold':d.step>=4?'warn':''];}
+
+function chainBlock(m,j){
+  const defs=defsOf(j),done=stepsOf(j),last=lastStep(j);
+  m.append(el('div','sec','Steps'));const l=el('div','list');
+  defs.forEach(d=>{const s=done.find(x=>x.step===d.step);const r=el('div','row static');
+    const tick=el('div','tick'+(s?' on':d.step===last+1?' next':''),s?'\u2713':String(d.step));
+    const L=el('div');L.style.minWidth='0';L.append(el('div','t',d.label));
+    L.append(el('div','m',s?(name(s.done_by)+' \u00B7 '+fmtTs(s.done_at)+(s.ref?' \u00B7 '+s.ref:'')+(s.note?' \u00B7 '+s.note:'')):('Usually '+d.owner_hint+(d.step===last+1?' \u00B7 waiting '+waitDays(j)+' day'+(waitDays(j)===1?'':'s'):''))));
+    r.append(tick,L);l.append(r);});
+  m.append(l);
+  const nd=defs.find(d=>d.step===last+1);
+  if(nd&&(S.isPartner||isMine(j,S.uid))){
+    const f=el('div','form');f.style.marginTop='10px';
+    let ref=null,billDate,amt,gem,sub,recv,ramt,ron,short;
+    if(nd.step===5){ref=field(f,'Bill no.','st_ref','text','','As in Tally');billDate=field(f,'Bill date','st_bdate','date',today());amt=field(f,'Bill amount (\u20B9)','st_amt','number','');sub=field(f,'Submitted to client on','st_sub','date','');gem=check(f,'Raised on GeM','st_gem');recv=check(f,'Stamped receiving taken','st_recv');}
+    else if(nd.step===6){const b=S.bills.find(x=>x.job_id===j.id);ramt=field(f,'Amount received (\u20B9)','st_ramt','number',b?b.amount:'');ron=field(f,'Received on','st_ron','date',today());short=field(f,'If short paid, reason (TDS, GST-TDS, penalty)','st_short','text','');}
+    else if(nd.needs_ref){ref=field(f,family(j.service)==='compliance'?'ARN / token no.':'UDIN / report reference','st_ref','text','');}
+    const note=field(f,'Note (optional)','st_note','text','');
+    const b=el('button','btn','Mark done: '+nd.label);b.style.marginTop='12px';b.style.width='100%';f.append(b);
+    b.onclick=async()=>{
+      if(nd.step===5&&(!ref.value.trim()||!(Number(amt.value)>0)))return toast('Bill no. and amount needed');
+      b.disabled=true;
+      if(nd.step===5){const {error}=await sb.from('bills').insert({job_id:j.id,client_id:j.client_id,client_name:j.client_name,bill_no:ref.value.trim(),bill_date:billDate.value||today(),amount:Number(amt.value),on_gem:gem.checked,submitted_on:sub.value||null,receiving_taken:recv.checked,status:sub.value?'Submitted':'Raised',follow_up_by:staffIdByFirst('anand'),created_by:S.uid});if(error){b.disabled=false;return toast('Could not save the bill');}}
+      if(nd.step===6){const bl=S.bills.find(x=>x.job_id===j.id);if(bl){const {error}=await sb.from('bills').update({received_amount:Number(ramt.value)||0,received_on:ron.value||today(),short_reason:short.value.trim(),status:'Paid',updated_at:new Date().toISOString()}).eq('id',bl.id);if(error){b.disabled=false;return toast('Could not update the bill');}}}
+      const {error}=await sb.from('job_steps').insert({job_id:j.id,step:nd.step,done_by:S.uid,note:note.value.trim(),ref:ref?ref.value.trim():''});
+      if(error){b.disabled=false;return toast('Could not save');}
+      toast(nd.label+' \u2713');refresh();};
+    m.append(f);
+  }
+  if(S.isPartner&&last>0){const u=el('button','btn ghost sm','Undo step '+last);u.style.marginTop='8px';u.onclick=async()=>{const {error}=await sb.from('job_steps').delete().eq('job_id',j.id).eq('step',last);if(error)toast('Could not undo');else{toast('Step '+last+' undone');refresh();}};m.append(u);}
+}
+function partnerExtras(m,j){
+  m.append(el('div','sec','Fee (partners only)'));const fr=el('div','btnrow');const fi=el('input');fi.id='jd_fee';fi.type='number';fi.placeholder='Fee in \u20B9';fi.value=S.fees[j.id]!=null?S.fees[j.id]:'';const fb=el('button','btn ghost','Save fee');fb.style.flex='0 0 auto';
+  fb.onclick=async()=>{const {error}=await sb.from('job_fees').upsert({job_id:j.id,fee:Number(fi.value)||null,set_by:S.uid,set_at:new Date().toISOString()});if(error)toast('Could not save');else{toast('Fee saved');refresh();}};fr.append(fi,fb);m.append(fr);
+  if(canDelete()){const d=el('button','btn ghost sm','Delete job');d.style.marginTop='16px';d.style.color='var(--bad)';let armed=false;d.onclick=async()=>{if(!armed){armed=true;d.textContent='Tap again to delete permanently';return;}const {error}=await sb.from('jobs').delete().eq('id',j.id);if(error)return toast('Could not delete');S.openJob=null;toast('Job deleted');refresh();};m.append(d);}
+}
+
+// ---------- periods ----------
+function periodRange(){const td=today();const dow=(new Date(td+'T00:00:00').getDay()+6)%7;
+  if(S.period==='Today')return [td,td];
+  if(S.period==='Last week'){const s=addDays(td,-dow-7);return [s,addDays(s,6)];}
+  if(S.period==='This month')return [td.slice(0,8)+'01',td];
+  return [addDays(td,-dow),td];}
+function workDays(from,to){let n=0;for(let x=from;x<=to;x=addDays(x,1)){if(new Date(x+'T00:00:00').getDay()!==0)n++;}return n;}
+function periodChips(m){const chips=el('div','chips');['Today','This week','Last week','This month'].forEach(p=>{const c=el('button','chip'+(S.period===p?' on':''),p);c.onclick=()=>{S.period=p;render();};chips.append(c);});m.append(chips);}
+function hbar(frac,lo){const h=el('div','hb'+(lo?' lo':''));const i=el('i');i.style.width=Math.max(0,Math.min(100,frac*100))+'%';h.append(i);return h;}
+function staffStats(uid){const [a,b]=periodRange();const mins=sumTime(uid,a,b);const exp=workDays(a,b)*480;const pend=pendingFor(uid);const oldest=pend.reduce((x,j)=>Math.max(x,waitDays(j)),0);const late=pend.filter(j=>j.due&&daysTo(j.due)<0&&filingPending(j)).length;
+  let done=0;for(const id in S.steps)for(const s of S.steps[id])if(s.done_by===uid&&s.done_at.slice(0,10)>=a&&s.done_at.slice(0,10)<=b)done++;
+  return {mins,exp,util:exp?mins/exp:0,pend,oldest,late,done,a,b};}
+
+// ---------- Today ----------
+function partnerToday(m){
+  m.append(el('h1',null,greet()+', '+(S.me.name||'Partner').split(' ')[0]));
+  const open=sortedJobs(isOpen);
+  const fil=open.filter(filingPending);
+  const wk=fil.filter(j=>j.due&&daysTo(j.due)<=7&&daysTo(j.due)>=0),over=fil.filter(j=>j.due&&daysTo(j.due)<0),unas=open.filter(unassigned);
+  const stuck=S.bills.filter(b=>billOpen(b)&&billAge(b)>90);
+  const td=today();let teamToday=0;const noTime=[];
+  const staffIds=Object.keys(S.staff).filter(u=>S.staff[u].active).sort((a,b)=>(S.staff[a].role==='Partner')-(S.staff[b].role==='Partner')||name(a).localeCompare(name(b)));
+  for(const uid of staffIds){const mm=sumTime(uid,td,td);teamToday+=mm;if(mm===0&&S.staff[uid].role!=='Partner')noTime.push(uid);}
+  m.append(el('p','sub',open.length+' open jobs across the firm'));
+  const tiles=el('div','tiles');
+  for(const [n,l,c,go] of [[over.length,'filing overdue',over.length?'bad':'','Overdue'],[wk.length,'due in 7 days',wk.length?'warn':'','Due in 7 days'],[stuck.length,'bills stuck 90+ days',stuck.length?'bad':'','_bills'],[unas.length,'unassigned',unas.length?'warn':'','Unassigned'],[hrs(teamToday)+' h','team today','','_team'],[noTime.length,'no time today',noTime.length?'bad':'','_team']]){const t=el('button','tile '+c);t.append(el('div','n',String(n)),el('div','l',l));t.onclick=()=>{clearOpen();if(go==='_team'){S.tab='Team';S.period='Today';}else if(go==='_bills'){S.tab='Bills';}else{S.tab='Jobs';S.filter=go;}render();};tiles.append(t);}
+  m.append(tiles);
+  m.append(el('div','sec','Staff: time and pending work'));const tl=el('div','list');
+  for(const uid of staffIds){const s=S.staff[uid];const r=el('button','row');const L=el('div');L.style.minWidth='0';L.style.flex='1';const t=sumTime(uid,td,td);const wkm=sumTime(uid,addDays(td,-((new Date(td+'T00:00:00').getDay()+6)%7)),td);const p=pendingFor(uid);const old=p.reduce((x,j)=>Math.max(x,waitDays(j)),0);
+    L.append(el('div','t',s.name));
+    const l1=el('div','m',hm(t)+' today \u00B7 '+hrs(wkm)+' h this week');if(t===0&&s.role!=='Partner')l1.style.color='var(--bad)';L.append(l1);
+    const l2=el('div','m',p.length+' job'+(p.length===1?'':'s')+' waiting on '+s.name.split(' ')[0]+(p.length?' \u00B7 oldest '+old+' day'+(old===1?'':'s'):''));if(old>=3)l2.style.color='var(--warn)';L.append(l2);
+    r.append(L);r.onclick=()=>{S.openStaff=uid;S.period='This week';render();};tl.append(r);}
+  m.append(tl);
+  m.append(el('div','sec','Filing overdue and due this week'));const dl=el('div','list');const dd=over.concat(wk);
+  if(!dd.length)dl.append(el('div','empty','Nothing overdue or due this week.'));dd.slice(0,40).forEach(j=>dl.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(dl);
+}
+function staffToday(m){
+  m.append(el('h1',null,greet()+', '+(S.me.name||'there').split(' ')[0]));
+  const wait=pendingFor(S.uid);
+  m.append(el('p','sub',wait.length+' job'+(wait.length===1?'':'s')+' waiting for you'));
+  const td=today();const t=sumTime(S.uid,td,td);
+  const card=el('button','row');card.style.background='var(--surf)';card.style.border='1px solid var(--line)';card.style.borderRadius='8px';
+  const L=el('div');L.append(el('div','big',hm(t)));L.append(el('div','m','of 8:00 today. Tap to log time.'));card.append(L);card.onclick=()=>{S.tab='Time';render();};m.append(card);
+  const fb=S.bills.filter(b=>billOpen(b)&&b.follow_up_by===S.uid);
+  if(fb.length){m.append(el('div','sec','Bills to follow up'));const l=el('div','list');const r=el('button','row');const L2=el('div');L2.append(el('div','t',fb.length+' unpaid bill'+(fb.length===1?'':'s')),el('div','m',fb.filter(b=>billAge(b)>90).length+' stuck over 90 days'));r.append(L2);r.onclick=()=>{S.tab='Bills';render();};l.append(r);m.append(l);}
+  m.append(el('div','sec','Waiting for you'));const l=el('div','list');
+  if(!wait.length)l.append(el('div','empty','Nothing is waiting on you right now.'));
+  wait.slice(0,40).forEach(j=>l.append(jobRow(j,()=>{S.openJob=j.id;render();},waitDays(j)+' d waiting')));m.append(l);
+}
+
+// ---------- Team ----------
+function teamTab(m){
+  m.append(el('h1',null,'Team'));m.append(el('p','sub','Time logged against the 8-hour day, and what is waiting on each person. Tap a name for the full timesheet.'));
+  periodChips(m);
+  const ids=Object.keys(S.staff).filter(u=>S.staff[u].active).sort((a,b)=>(S.staff[a].role==='Partner')-(S.staff[b].role==='Partner')||name(a).localeCompare(name(b)));
+  const l=el('div','list');
+  for(const uid of ids){const s=S.staff[uid];const st=staffStats(uid);const r=el('button','row');const L=el('div');L.style.minWidth='0';L.style.flex='1';
+    const top=el('div');top.style.cssText='display:flex;justify-content:space-between;gap:8px;align-items:baseline';top.append(el('span','t',s.name),el('span','m',hrs(st.mins)+' of '+hrs(st.exp)+' h \u00B7 '+Math.round(st.util*100)+'%'));L.append(top);
+    const hb=hbar(st.util,st.util<0.75&&s.role!=='Partner');hb.style.margin='6px 0';L.append(hb);
+    const l2=el('div','m',st.pend.length+' waiting'+(st.pend.length?' (oldest '+st.oldest+' d)':'')+' \u00B7 '+st.late+' past due \u00B7 '+st.done+' steps done');if(st.late||st.oldest>=3)l2.style.color='var(--warn)';L.append(l2);
+    r.append(L);r.onclick=()=>{S.openStaff=uid;render();};l.append(r);}
+  m.append(l);
+  m.append(el('div','note','Expected hours count Monday to Saturday at 8 hours a day. Time older than 45 days is not loaded here.'));
+}
+function staffDetail(m,uid){
+  const s=S.staff[uid];const back=el('button','back','\u2039 Team');back.onclick=()=>{S.openStaff=null;S.tab='Team';render();};m.append(back);
+  m.append(el('h1',null,s.name));m.append(el('p','sub',s.role+' \u00B7 '+(s.office||'')));
+  periodChips(m);
+  const st=staffStats(uid);const first=s.name.split(' ')[0];
+  const tiles=el('div','tiles');tiles.style.gridTemplateColumns='repeat(3,1fr)';
+  for(const [n,l,c] of [[hrs(st.mins)+' h','of '+hrs(st.exp)+' h expected',st.util<0.75?'bad':''],[Math.round(st.util*100)+'%','time accounted',st.util<0.75?'bad':''],[st.pend.length,'waiting on '+first,st.pend.length?'warn':'']]){const t=el('div','tile '+c);t.style.cursor='default';t.append(el('div','n',String(n)),el('div','l',l));tiles.append(t);}
+  m.append(tiles);
+  const ents=S.time.filter(e=>e.user_id===uid&&e.date>=st.a&&e.date<=st.b);
+  m.append(el('div','sec','Day by day'));const dl=el('div','list');
+  for(let x=st.a;x<=st.b;x=addDays(x,1)){const d=new Date(x+'T00:00:00');const mm=ents.filter(e=>e.date===x).reduce((a,e)=>a+e.minutes,0);if(d.getDay()===0&&!mm)continue;const lo=mm<360;
+    const r=el('div','row static');const a=el('div','m',d.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}));a.style.flex='0 0 92px';const v=el('div','r',hm(mm));if(lo&&x<today())v.style.color='var(--bad)';r.append(a,hbar(mm/480,lo&&x<today()),v);dl.append(r);}
+  m.append(dl);
+  m.append(el('div','sec','Where the time went'));const wl=el('div','list');const by={};
+  ents.forEach(e=>{const k=e.job_id||'_other';by[k]=(by[k]||0)+e.minutes;});
+  const keys=Object.keys(by).sort((a,b)=>by[b]-by[a]);
+  if(!keys.length)wl.append(el('div','empty','No time logged in this period.'));
+  keys.forEach(k=>{const j=S.jobs[k];const r=el(j?'button':'div','row'+(j?'':' static'));const L=el('div');L.style.minWidth='0';L.style.flex='1';L.append(el('div','t',j?j.client_name:'Office / other'),el('div','m',j?(j.service+(j.period?', '+j.period:'')):'Not against a client job'));const hb=hbar(by[k]/Math.max(1,st.mins));hb.style.marginTop='6px';L.append(hb);const R=el('div','r',hm(by[k])+' \u00B7 '+Math.round(by[k]/Math.max(1,st.mins)*100)+'%');r.append(L,R);if(j)r.onclick=()=>{S.openJob=j.id;render();};wl.append(r);});
+  m.append(wl);
+  const doneJobs={};for(const id in S.steps)for(const sp of S.steps[id])if(sp.done_by===uid&&sp.done_at.slice(0,10)>=st.a&&sp.done_at.slice(0,10)<=st.b)doneJobs[id]=(doneJobs[id]||[]).concat(sp);
+  const noProg=keys.filter(k=>k!=='_other'&&S.jobs[k]&&!doneJobs[k]&&isOpen(S.jobs[k])&&by[k]>=60);
+  if(noProg.length){m.append(el('div','sec','Time logged, no step completed'));const nl=el('div','list');noProg.forEach(k=>{const j=S.jobs[k];nl.append(jobRow(j,()=>{S.openJob=j.id;render();},hm(by[k])+' logged'));});m.append(nl);}
+  m.append(el('div','sec','Waiting on '+first+' ('+st.pend.length+')'));const pl=el('div','list');
+  if(!st.pend.length)pl.append(el('div','empty','Nothing is waiting on '+first+'.'));
+  st.pend.slice().sort((a,b)=>waitDays(b)-waitDays(a)).slice(0,60).forEach(j=>pl.append(jobRow(j,()=>{S.openJob=j.id;render();},waitDays(j)+' d waiting')));m.append(pl);
+  const dk=Object.keys(doneJobs);
+  m.append(el('div','sec','Steps completed ('+st.done+')'));const cl=el('div','list');
+  if(!dk.length)cl.append(el('div','empty','No steps completed in this period.'));
+  dk.slice(0,30).forEach(id=>{const j=S.jobs[id];if(!j)return;doneJobs[id].forEach(sp=>{const d=(S.defs[family(j.service)]||[]).find(x=>x.step===sp.step);const r=el('div','row static');const L=el('div');L.append(el('div','t',j.client_name+' \u00B7 '+j.service),el('div','m',(d?d.label:'Step '+sp.step)+' \u00B7 '+fmtTs(sp.done_at)));r.append(L);cl.append(r);});});
+  m.append(cl);
+  m.append(el('div','sec','Timesheet entries'));const el2=el('div','list');
+  if(!ents.length)el2.append(el('div','empty','No entries.'));
+  ents.slice().sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:(a.created_at<b.created_at?1:-1)).slice(0,80).forEach(e=>{const j=S.jobs[e.job_id];const r=el('div','row static');const L=el('div');L.append(el('div','t',j?(j.client_name+' \u00B7 '+j.service):'Office / other'),el('div','m',fmt(e.date)+(e.note?' \u00B7 '+e.note:'')));r.append(L,el('div','r',hm(e.minutes)));el2.append(r);});
+  m.append(el2);
+  m.append(el('div','sec','Role'));const sel=el('select');sel.id='sd_role';['Staff','Partner','Inactive'].forEach(o=>sel.append(el('option',null,o)));sel.value=s.active?s.role:'Inactive';
+  sel.onchange=async()=>{const v=sel.value;const patch=v==='Inactive'?{active:false}:{active:true,role:v};const {error}=await sb.from('staff').update(patch).eq('id',uid);if(error)toast('Could not save');else{toast('Saved');refresh();}};m.append(sel);
+}
+
+// ---------- Bills ----------
+function billOpen(b){return b.status!=='Paid'&&b.status!=='Written off';}
+function billAge(b){const d=b.submitted_on||b.bill_date;return d?-daysTo(d):0;}
+function billRow(b){const r=el('button','row');const L=el('div');L.style.minWidth='0';L.append(el('div','t',b.client_name||''));L.append(el('div','m',(b.bill_no||'')+' \u00B7 '+fmt(b.bill_date)+(b.on_gem?' \u00B7 GeM':'')+(b.submitted_on?' \u00B7 submitted '+fmt(b.submitted_on):' \u00B7 not yet submitted')));
+  const age=billAge(b);const p=el('span','pill '+(b.status==='Paid'?'ok':age>90?'bad':age>45?'warn':''),b.status==='Paid'?'Paid':(age>90?'Stuck '+age+' days':b.status+' \u00B7 '+age+' d'));const pw=el('div');pw.style.marginTop='4px';pw.append(p);L.append(pw);
+  r.append(L,el('div','r',inr(b.amount)));r.onclick=()=>{S.openBill=b.id;render();};return r;}
+function billsTab(m){
+  m.append(el('h1',null,'Bills'));const open=S.bills.filter(billOpen);const stuck=open.filter(b=>billAge(b)>90);const rest=open.filter(b=>billAge(b)<=90);const paid=S.bills.filter(b=>!billOpen(b));
+  m.append(el('p','sub',S.isPartner?(open.length+' unpaid \u00B7 '+inr(open.reduce((a,b)=>a+Number(b.amount||0)-Number(b.received_amount||0),0))+' outstanding'):'Bills you raised or follow up.'));
+  const nb=el('button','btn ghost sm','+ New bill');nb.onclick=()=>newBillForm(m,nb);m.append(nb);
+  m.append(el('div','sec','Stuck over 90 days ('+stuck.length+')'));let l=el('div','list');if(!stuck.length)l.append(el('div','empty','No bill is stuck.'));stuck.sort((a,b)=>billAge(b)-billAge(a)).forEach(b=>l.append(billRow(b)));m.append(l);
+  m.append(el('div','sec','Unpaid ('+rest.length+')'));l=el('div','list');if(!rest.length)l.append(el('div','empty','No unpaid bills. Bills appear here when step 5 of a job is marked, or when added with New bill.'));rest.sort((a,b)=>billAge(b)-billAge(a)).forEach(b=>l.append(billRow(b)));m.append(l);
+  if(paid.length){m.append(el('div','sec','Paid'));l=el('div','list');paid.slice(0,30).forEach(b=>l.append(billRow(b)));m.append(l);}
+}
+function newBillForm(m,anchor){
+  const f=el('div','form');f.style.marginTop='10px';const cl=Object.values(S.clients).sort((a,b)=>a.name.localeCompare(b.name));
+  f.append(lab('Client'));const cs=el('select');cs.id='nb_client';cl.forEach(c=>{const o=el('option',null,c.name);o.value=c.id;cs.append(o);});f.append(cs);
+  const no=field(f,'Bill no.','nb_no','text','','As in Tally');const bd=field(f,'Bill date','nb_date','date',today());const am=field(f,'Amount (\u20B9)','nb_amt','number','');const sub=field(f,'Submitted on','nb_sub','date','');const gem=check(f,'Raised on GeM','nb_gem');const rc=check(f,'Stamped receiving taken','nb_recv');
+  const row=el('div','btnrow');row.style.marginTop='12px';const save=el('button','btn','Save bill');const cancel=el('button','btn ghost','Cancel');row.append(save,cancel);f.append(row);cancel.onclick=()=>render();
+  save.onclick=async()=>{if(!no.value.trim()||!(Number(am.value)>0))return toast('Bill no. and amount needed');save.disabled=true;const c=S.clients[cs.value];
+    const {error}=await sb.from('bills').insert({client_id:c.id,client_name:c.name,bill_no:no.value.trim(),bill_date:bd.value||today(),amount:Number(am.value),on_gem:gem.checked,submitted_on:sub.value||null,receiving_taken:rc.checked,status:sub.value?'Submitted':'Raised',follow_up_by:staffIdByFirst('anand'),created_by:S.uid});
+    if(error){save.disabled=false;return toast('Could not save');}toast('Bill saved');refresh();};
+  m.insertBefore(f,anchor.nextSibling);
+}
+function billDetail(m,b){
+  const back=el('button','back','\u2039 Bills');back.onclick=()=>{S.openBill=null;render();};m.append(back);
+  m.append(el('h1',null,b.client_name||''));m.append(el('p','sub','Bill '+(b.bill_no||'')+' \u00B7 '+inr(b.amount)));
+  const kv=el('div','kv');for(const [k,v] of [['Status',b.status+(billOpen(b)&&billAge(b)>90?' \u00B7 stuck':'')],['Bill date',fmt(b.bill_date)],['Submitted',b.submitted_on?fmt(b.submitted_on):'Not yet'],['Receiving',b.receiving_taken?'Taken, in file':'Not taken'],['Follow-up by',name(b.follow_up_by)],['Last follow-up',b.last_follow_up?fmt(b.last_follow_up):'None'],['Raised on GeM',b.on_gem?'Yes':'No'],['Received',b.received_amount?inr(b.received_amount)+(b.short_reason?' ('+b.short_reason+')':''):'\u2014']]){const d=el('div');d.append(el('span',null,k),document.createTextNode(v));kv.append(d);}m.append(kv);
+  const upd=async(patch,msg)=>{patch.updated_at=new Date().toISOString();const {error}=await sb.from('bills').update(patch).eq('id',b.id);if(error)toast('Could not save');else{toast(msg);refresh();}};
+  if(b.job_id&&S.jobs[b.job_id]){const jb=el('button','btn ghost sm','Open the job');jb.onclick=()=>{S.openJob=b.job_id;render();};m.append(jb);}
+  if(billOpen(b)){
+    if(!b.submitted_on||!b.receiving_taken){m.append(el('div','sec','Submission'));const f=el('div','form');const sd=field(f,'Submitted on','bd_sub','date',b.submitted_on||today());const rc=check(f,'Stamped receiving taken','bd_recv');rc.checked=!!b.receiving_taken;const sb1=el('button','btn sm','Save');sb1.style.marginTop='10px';sb1.onclick=()=>upd({submitted_on:sd.value,receiving_taken:rc.checked,status:b.status==='Raised'?'Submitted':b.status},'Saved');f.append(document.createElement('br'),sb1);m.append(f);}
+    m.append(el('div','sec','Follow-up'));const ta=el('textarea');ta.id='bd_note';ta.rows=3;ta.value=b.follow_up_note||'';ta.placeholder='Whom you spoke to, what they said, next date';m.append(ta);
+    const fb=el('button','btn sm','Save follow-up (today)');fb.style.marginTop='8px';fb.onclick=()=>upd({follow_up_note:ta.value,last_follow_up:today()},'Follow-up saved');m.append(fb);
+    if(S.isPartner){m.append(el('div','sec','Payment (partners)'));const f=el('div','form');const ra=field(f,'Amount received (\u20B9)','bd_ramt','number',b.received_amount||b.amount);const ro=field(f,'Received on','bd_ron','date',today());const sr=field(f,'If short paid, reason','bd_short','text',b.short_reason||'');
+      const row=el('div','btnrow');row.style.marginTop='12px';const p=el('button','btn','Mark paid');const pp=el('button','btn ghost','Part paid');row.append(p,pp);f.append(row);
+      p.onclick=()=>upd({received_amount:Number(ra.value)||0,received_on:ro.value,short_reason:sr.value.trim(),status:'Paid'},'Marked paid');
+      pp.onclick=()=>upd({received_amount:Number(ra.value)||0,received_on:ro.value,short_reason:sr.value.trim(),status:'Part paid'},'Saved as part paid');m.append(f);}
+  }
+}
+
+// ---------- Tenders ----------
+function tLive(t){return t.stage==='Eligible'||t.stage==='Pack built';}
+function tHours(t){return t.bid_end?(new Date(t.bid_end).getTime()-Date.now())/3600000:null;}
+function tSoon(t){const h=tHours(t);return tLive(t)&&h!=null&&h>0&&h<=168;}
+function tenderRow(t){const r=el('button','row');const L=el('div');L.style.minWidth='0';L.append(el('div','t',t.buyer));if(t.scope||t.bid_no)L.append(el('div','m',[t.bid_no,t.scope].filter(Boolean).join(' \u00B7 ')));
+  const pw=el('div');pw.style.marginTop='4px';pw.append(el('span','pill '+(t.stage==='Won'||t.stage==='Work order'?'ok':t.stage==='Submitted'?'gold':t.stage==='Lost'||t.stage==='Dropped'?'bad':''),t.stage));L.append(pw);
+  const R=el('div','r');const h=tHours(t);if(h!=null){if(h<=0){R.textContent=tLive(t)?'Bid closed':fmt(t.bid_end.slice(0,10));if(tLive(t))R.style.color='var(--bad)';}else{R.textContent='Closes '+fmtTs(t.bid_end);R.style.color=h<=48?'var(--bad)':h<=168?'var(--warn)':'';}}
+  r.append(L,R);r.onclick=()=>{S.openTender=t.id;render();};return r;}
+function tendersTab(m){
+  const back=el('button','back','\u2039 More');back.onclick=()=>{S.tab='More';render();};m.append(back);
+  m.append(el('h1',null,'Tenders'));const soon=S.tenders.filter(tSoon);
+  m.append(el('p','sub',soon.length+' closing within 7 days \u00B7 '+S.tenders.filter(t=>t.stage==='Submitted').length+' submitted, result awaited'));
+  const fs=['Closing soon','Eligible','Pack built','Submitted','Won','Lost','All'];if(!S.tf)S.tf=soon.length?'Closing soon':'Pack built';
+  const chips=el('div','chips');fs.forEach(f=>{const c=el('button','chip'+(S.tf===f?' on':''),f);c.onclick=()=>{S.tf=f;render();};chips.append(c);});m.append(chips);
+  const list=S.tenders.filter(t=>S.tf==='All'?true:S.tf==='Closing soon'?tSoon(t):t.stage===S.tf).sort((a,b)=>{const x=a.bid_end||'9',y=b.bid_end||'9';return x<y?-1:x>y?1:a.buyer.localeCompare(b.buyer);});
+  const l=el('div','list');if(!list.length)l.append(el('div','empty','Nothing here.'));list.forEach(t=>l.append(tenderRow(t)));m.append(l);
+  m.append(el('div','note','Loaded from the tender tracker and the Upcoming and Applied folders on D: on 7 Dec. Folder entries have no closing date until one is entered.'));
+}
+function tenderDetail(m,t){
+  const back=el('button','back','\u2039 Tenders');back.onclick=()=>{S.openTender=null;render();};m.append(back);
+  m.append(el('h1',null,t.buyer));if(t.scope)m.append(el('p','sub',t.scope));
+  const kv=el('div','kv');for(const [k,v] of [['Bid no.',t.bid_no||'\u2014'],['Closes',t.bid_end?fmtTs(t.bid_end):'Not entered'],['Value',t.value_text||'\u2014'],['Verdict',t.verdict||'\u2014']]){const d=el('div');d.append(el('span',null,k),document.createTextNode(v));kv.append(d);}m.append(kv);
+  if(t.action){m.append(el('div','sec','Next action'));m.append(el('div','notice',t.action));}
+  if(t.folder)m.append(el('div','note','Folder: D:\\Tender 2026-27\\'+t.folder.replace('/','\\')));
+  const upd=async(patch,msg)=>{patch.updated_at=new Date().toISOString();const {error}=await sb.from('tenders').update(patch).eq('id',t.id);if(error)toast('Could not save');else{toast(msg);refresh();}};
+  m.append(el('div','sec','Stage'));const sel=el('select');sel.id='td_stage';['Screened','Eligible','Pack built','Submitted','Won','Lost','Work order','Dropped'].forEach(o=>sel.append(el('option',null,o)));sel.value=t.stage;sel.onchange=()=>upd({stage:sel.value},'Stage: '+sel.value);m.append(sel);
+  m.append(el('div','sec','Closing date'));const de=el('input');de.type='datetime-local';de.id='td_end';if(t.bid_end){const d=new Date(t.bid_end);de.value=iso(d)+'T'+pad(d.getHours())+':'+pad(d.getMinutes());}de.onchange=()=>upd({bid_end:de.value?new Date(de.value).toISOString():null},'Closing date saved');m.append(de);
+  m.append(el('div','sec','Notes'));const ta=el('textarea');ta.id='td_notes';ta.rows=3;ta.value=t.notes||'';m.append(ta);const sv=el('button','btn ghost sm','Save note');sv.style.marginTop='8px';sv.onclick=()=>upd({notes:ta.value},'Saved');m.append(sv);
+}
+function moreTab(m){
+  m.append(el('h1',null,'More'));const l=el('div','list');
+  const soon=S.tenders.filter(tSoon).length;
+  for(const [t,sub,go] of [['Tenders',soon+' closing within 7 days \u00B7 '+S.tenders.length+' in all','Tenders'],['Clients',Object.keys(S.clients).length+' clients','Clients'],['My time','Log your own hours','Time']]){const r=el('button','row');const L=el('div');L.append(el('div','t',t),el('div','m',sub));r.append(L);r.onclick=()=>{S.tab=go;render();};l.append(r);}
+  m.append(l);
+  m.append(el('div','note','GST, TDS and concurrent-audit jobs are created automatically at 6:00 am on the 1st of each month for every regular client. Quarterly jobs (TDS, QRMP GST, CITCO VAT) are created on 1 Jan, 1 Apr, 1 Jul and 1 Oct.'));
 }
 
 // ---------- auth ----------
@@ -345,7 +570,7 @@ function showSetPassword(){
 async function start(){
   const {data:{session}}=await sb.auth.getSession();
   if(!session){showLogin();return;}
-  S.uid=session.user.id;
+  S.uid=session.user.id;S.email=session.user.email;
   $('#boot')&&($('#boot').textContent='Loading the firm\u2019s jobs and time\u2026');
   try{await loadAll();}catch(e){showLogin('Could not load data. Try again.');return;}
   S.me=S.staff[S.uid];
