@@ -126,16 +126,10 @@ const S={uid:null,me:null,staff:{},clients:{},jobs:{},time:[],isPartner:false,ta
 // ---------- data ----------
 async function loadAll(){
   const from=addDays(today(),-45);
+  const all=async(tbl,key,build)=>{let out=[],at=0;for(;;){let q=sb.from(tbl).select('*');if(build)q=build(q);const {data,error}=await q.order(key).range(at,at+999);if(error)return {error,data:out};out=out.concat(data);if(data.length<1000)break;at+=1000;}return {data:out};};
   const [st,cl,jb,tm,sp,sd,bl,tn,fe]=await Promise.all([
-    sb.from('staff').select('*'),
-    sb.from('clients').select('*').eq('active',true),
-    sb.from('jobs').select('*'),
-    sb.from('time_entries').select('*').gte('date',from),
-    sb.from('job_steps').select('*'),
-    sb.from('step_defs').select('*').order('step'),
-    sb.from('bills').select('*'),
-    sb.from('tenders').select('*'),
-    sb.from('job_fees').select('*')
+    all('staff','id'),all('clients','id',q=>q.eq('active',true)),all('jobs','id'),all('time_entries','id',q=>q.gte('date',from)),
+    all('job_steps','id'),all('step_defs','step'),all('bills','id'),all('tenders','id'),all('job_fees','job_id')
   ]);
   for(const r of [st,cl,jb,tm]) if(r.error) throw r.error;
   S.staff={};st.data.forEach(x=>{S.staff[x.id]=x;});
@@ -146,6 +140,7 @@ async function loadAll(){
   S.defs={};(sd.data||[]).forEach(d=>{(S.defs[d.family]=S.defs[d.family]||[]).push(d);});
   S.bills=bl.data||[];S.tenders=tn.data||[];
   S.fees={};(fe.data||[]).forEach(f=>{S.fees[f.job_id]=f.fee;});
+  const rc=await all('recurring','id');S.recurring=rc.data||[];
   const me=S.staff[S.uid];S.isPartner=!!(me&&me.role==='Partner');
 }
 function subscribe(){
@@ -160,7 +155,7 @@ function name(uid){return uid?((S.staff[uid]&&S.staff[uid].name)||'Someone'):'Un
 function assignees(j){return Array.isArray(j.assignees)?j.assignees:[];}
 function hints(j){return Array.isArray(j.assign_hints)?j.assign_hints:[];}
 function isMine(j,uid){return assignees(j).indexOf(uid)>=0;}
-function unassigned(j){return assignees(j).length===0&&hints(j).length===0;}
+function unassigned(j){return (assignees(j).length===0&&hints(j).length===0)||(isChain(j)&&isOpen(j)&&waitingOwners(j).length===0);}
 function who(j){const a=assignees(j).map(name);const h=hints(j).map(x=>x+' (not yet joined)');const all=a.concat(h);return all.length?all.join(', '):'Unassigned';}
 function sumTime(uid,from,to){let s=0;for(const e of S.time)if(e.user_id===uid&&e.date>=from&&e.date<=to)s+=e.minutes||0;return s;}
 function jobMinutes(id){return S.time.filter(e=>e.job_id===id).reduce((s,e)=>s+(e.minutes||0),0);}
@@ -169,7 +164,7 @@ function greet(){const h=new Date().getHours();return h<12?'Good morning':h<17?'
 function lab(t){return el('label',null,t);}
 function staffChecks(id,sel){const box=el('div','checks');box.id=id;Object.keys(S.staff).filter(u=>S.staff[u].active).sort((a,b)=>name(a).localeCompare(name(b))).forEach(u=>{const l=el('label','chk');const c=el('input');c.type='checkbox';c.value=u;c.checked=sel.indexOf(u)>=0;l.append(c,document.createTextNode(' '+name(u)));box.append(l);});return box;}
 function checked(box){return Array.from(box.querySelectorAll('input:checked')).map(c=>c.value);}
-async function updateJob(id,patch){patch.updated_at=new Date().toISOString();const {error}=await sb.from('jobs').update(patch).eq('id',id);if(error){toast('Could not save');return false;}await refresh();return true;}
+async function updateJob(id,patch){patch.updated_at=new Date().toISOString();const {error}=await sb.from('jobs').update(patch).eq('id',id);if(error){toast(msg(error,'Could not save'));return false;}await refresh();return true;}
 
 // ---------- nav / render ----------
 // ---------- Today ----------
@@ -178,7 +173,7 @@ function jobsTab(m){
   m.append(el('h1',null,'Jobs'));
   m.append(el('p','sub',S.isPartner?'All jobs in the firm.':'Only jobs assigned to you.'));
   const chips=el('div','chips');
-  const filters=['Open','Overdue','Due in 7 days','Step 1 Data','Step 2 Process','Step 3 File','Step 4 To billing','Step 5 Bill','Step 6 Payment','Unassigned','Closed','All'];
+  const filters=['Open','Overdue','Due in 7 days','Step 1 Data','Step 2 Process','Step 3 File','Step 4 To billing','Step 5 Bill','Step 6 Payment','Awaiting client','Unassigned','Closed','All'];
   for(const f of filters){const c=el('button','chip'+(S.filter===f?' on':''),f);c.onclick=()=>{S.filter=f;render();};chips.append(c);}
   m.append(chips);
   if(canCreate()){const b=el('button','btn ghost sm','+ New job');b.onclick=()=>newJobForm(m);m.append(b);}
@@ -187,7 +182,7 @@ function jobsTab(m){
   if(!list.length)l.append(el('div','empty','No jobs match.'));
   list.forEach(j=>l.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(l);
 }
-function matchFilter(j){const f=S.filter;if(f==='All')return true;if(f==='Open')return isOpen(j);if(f==='Overdue')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)<0;if(f==='Due in 7 days')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)>=0&&daysTo(j.due)<=7;if(f==='Unassigned')return isOpen(j)&&unassigned(j);if(f==='Closed')return !isOpen(j);if(f.indexOf('Step ')===0)return isOpen(j)&&isChain(j)&&lastStep(j)+1===Number(f.slice(5,6));return j.status===f;}
+function matchFilter(j){const f=S.filter;if(f==='All')return true;if(f==='Open')return isOpen(j);if(f==='Overdue')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)<0;if(f==='Due in 7 days')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)>=0&&daysTo(j.due)<=7;if(f==='Unassigned')return isOpen(j)&&unassigned(j);if(f==='Closed')return !isOpen(j);if(f==='Awaiting client')return isOpen(j)&&!!j.awaiting_client;if(f.indexOf('Step ')===0)return isOpen(j)&&isChain(j)&&lastStep(j)+1===Number(f.slice(5,6));return j.status===f;}
 function newJobForm(m,presetClient){
   const f=el('div','form');f.style.marginTop='10px';
   const cl=Object.values(S.clients).sort((a,b)=>a.name.localeCompare(b.name));
@@ -237,9 +232,10 @@ function timeTab(m){
   const big=el('div');big.style.cssText='display:flex;align-items:baseline;gap:10px;margin-top:14px';big.append(el('span','big',hm(t)),el('span','sub','of 8:00 today'));m.append(big);
   const bar=el('div','bar');const i=el('i');i.style.width=Math.min(100,t/480*100)+'%';i.style.background=t>=360?'var(--ok)':'var(--warn)';bar.append(i);m.append(bar);
   m.append(el('div','sec','1. Pick the job'));
-  const mine=sortedJobs(j=>isOpen(j)&&(isMine(j,S.uid)||S.isPartner));const wf=firstOf(S.uid);mine.sort((a,b)=>(waitingOwner(b)===wf)-(waitingOwner(a)===wf));
-  const chips=el('div','chips');
-  mine.slice(0,12).forEach(j=>{const c=el('button','chip'+(S.sel===j.id?' on':''),(j.client_name||'').split(' ').slice(0,2).join(' ')+' · '+j.service);c.onclick=()=>{S.sel=j.id;render();};chips.append(c);});
+  const mine=sortedJobs(j=>isOpen(j)&&(isMine(j,S.uid)||S.isPartner));const wf=firstOf(S.uid);mine.sort((a,b)=>(waitingOwners(b).indexOf(wf)>=0)-(waitingOwners(a).indexOf(wf)>=0));
+  if(mine.length>12){const sq=el('input');sq.id='t_search';sq.placeholder='Search client ('+mine.length+' jobs)';sq.value=S.tq||'';sq.onchange=()=>{S.tq=sq.value;render();};m.append(sq);}
+  const tq=(S.tq||'').toLowerCase();const chips=el('div','chips');
+  mine.filter(j=>!tq||(j.client_name||'').toLowerCase().indexOf(tq)>=0).slice(0,12).forEach(j=>{const c=el('button','chip'+(S.sel===j.id?' on':''),(j.client_name||'').split(' ').slice(0,2).join(' ')+' · '+j.service);c.onclick=()=>{S.sel=j.id;render();};chips.append(c);});
   const other=el('button','chip'+(S.sel==='_other'?' on':''),'Office / other');other.onclick=()=>{S.sel='_other';render();};chips.append(other);m.append(chips);
   m.append(el('div','sec','2. Tap the duration'));
   const row=el('div','btnrow');[15,30,60,120].forEach(mm=>{const b=el('button','btn','+'+(mm>=60?mm/60+'h':mm+'m'));b.disabled=!S.sel;b.onclick=()=>{addTime(S.sel,mm,$('#t_note').value.trim());$('#t_note').value='';};row.append(b);});m.append(row);
@@ -252,7 +248,7 @@ function timeTab(m){
 }
 async function addTime(jobId,minutes,note){
   const {error}=await sb.from('time_entries').insert({user_id:S.uid,job_id:jobId==='_other'?null:jobId,date:today(),minutes,note:note||''});
-  if(error)toast('Could not save');else{toast('Added '+hm(minutes));refresh();}
+  if(error)toast(msg(error,'Could not save'));else{toast('Added '+hm(minutes));refresh();}
 }
 
 // ---------- Team / Clients ----------
@@ -277,7 +273,7 @@ function nav(){
   const n=$('#nav');n.hidden=false;n.textContent='';
   const tabs=S.isPartner?['Today','Jobs','Team','Bills','More']:['Today','Jobs','Time','Bills'];
   const ic={Today:'M4 5h16v14H4zM4 9h16',Jobs:'M5 6h14M5 12h14M5 18h9',Time:'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 4v4l3 2',Team:'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a5 5 0 0 1 10 0m0 0a5 5 0 0 1 8 0',Bills:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',More:'M5 12h.01M12 12h.01M19 12h.01'};
-  const cur=S.openStaff?'Team':S.openBill?'Bills':(S.isPartner&&['Tenders','Clients','Time'].indexOf(S.tab)>=0)||S.openTender?'More':S.tab;
+  const cur=S.openStaff?'Team':S.openBill?'Bills':(S.isPartner&&['Tenders','Clients','Time','Recurring'].indexOf(S.tab)>=0)||S.openTender?'More':S.tab;
   for(const t of tabs){const b=el('button',cur===t?'on':'');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="'+ic[t]+'"/></svg>';b.append(document.createTextNode(t));b.onclick=()=>{clearOpen();S.tab=t;render();window.scrollTo(0,0);};n.append(b);}
 }
 function render(){
@@ -288,7 +284,7 @@ function render(){
   if(S.openBill){const b=S.bills.find(x=>x.id===S.openBill);if(b)return billDetail(m,b);}
   if(S.openTender){const t=S.tenders.find(x=>x.id===S.openTender);if(t)return tenderDetail(m,t);}
   if(S.openStaff&&S.staff[S.openStaff]&&S.isPartner)return staffDetail(m,S.openStaff);
-  const map={Today:S.isPartner?partnerToday:staffToday,Jobs:jobsTab,Time:timeTab,Team:teamTab,Clients:clientsTab,Bills:billsTab,More:moreTab,Tenders:tendersTab};
+  const map={Today:S.isPartner?partnerToday:staffToday,Jobs:jobsTab,Time:timeTab,Team:teamTab,Clients:clientsTab,Bills:billsTab,More:moreTab,Tenders:tendersTab,Recurring:recurringTab};
   (map[S.tab]||map.Today)(m);
 }
 function jobRow(j,onclick,right){
@@ -313,19 +309,25 @@ function isChain(j){return defsOf(j).length>0;}
 function isOpen(j){return isChain(j)?(lastStep(j)<6&&j.status!=='Closed'):OPEN(j.status);}
 function filingPending(j){return isChain(j)?lastStep(j)<3:OPEN(j.status);}
 function firstOf(uid){return name(uid).trim().split(/\s+/)[0].toLowerCase();}
-function waitingOwner(j){const d=nextDef(j);return d?String(d.owner_hint).toLowerCase():null;}
-function pendingFor(uid){const f=firstOf(uid);return sortedJobs(j=>isOpen(j)&&(isChain(j)?waitingOwner(j)===f:isMine(j,uid)));}
-function waitSince(j){const st=stepsOf(j);return st.length?st.reduce((a,s)=>s.done_at>a?s.done_at:a,''):j.created_at;}
+function ownersOf(j,d){if(!d)return [];const h=String(d.owner_hint).toLowerCase();const c=S.clients[j.client_id];if(h==='anand'&&!(c&&c.office==='Port Blair')){if(family(j.service)==='compliance')return ['prakash'];return assignees(j).map(firstOf).filter(f=>f!=='sanchita');}return [h];}
+function waitingOwners(j){return ownersOf(j,nextDef(j));}
+function ownerLabel(j,d){const o=ownersOf(j,d);return o.length?o.map(x=>x.charAt(0).toUpperCase()+x.slice(1)).join(' / '):'to assign';}
+function ownedBy(j,uid){return isChain(j)?waitingOwners(j).indexOf(firstOf(uid))>=0:isMine(j,uid);}
+function pendingFor(uid){return sortedJobs(j=>isOpen(j)&&!j.awaiting_client&&ownedBy(j,uid));}
+function awaitingFor(uid){return sortedJobs(j=>isOpen(j)&&j.awaiting_client&&ownedBy(j,uid));}
+function awaitDays(j){return j.awaiting_since?Math.max(0,Math.floor((Date.now()-new Date(j.awaiting_since).getTime())/86400000)):0;}
+function waitSince(j){const st=stepsOf(j);let t=st.length?st.reduce((a,s)=>s.done_at>a?s.done_at:a,''):j.created_at;if(j.client_replied_at&&new Date(j.client_replied_at)>new Date(t))t=j.client_replied_at;return t;}
 function waitDays(j){return Math.max(0,Math.floor((Date.now()-new Date(waitSince(j)).getTime())/86400000));}
 function fmtTs(t){return new Date(t).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});}
 function inr(n){return '\u20B9'+Number(n||0).toLocaleString('en-IN');}
 function staffIdByFirst(f){return Object.keys(S.staff).find(u=>firstOf(u)===f)||null;}
 function canCreate(){return S.isPartner||['prakash','anand'].indexOf(firstOf(S.uid))>=0;}
 function canDelete(){return ['devashish@dgarodiaandco.com','kanupriya@dgarodiaandco.com'].indexOf(String(S.email||'').toLowerCase())>=0;}
+function msg(error,fallback){const t=error&&error.message||'';return t&&t.length<90&&!/violates|policy|JWT|schema/i.test(t)?t:fallback;}
 function clearOpen(){S.openJob=null;S.openClient=null;S.openBill=null;S.openTender=null;S.openStaff=null;}
 function field(f,label,id,type,val,ph){f.append(lab(label));const i=el('input');i.id=id;if(type)i.type=type;if(val!=null)i.value=val;if(ph)i.placeholder=ph;f.append(i);return i;}
 function check(f,label,id){const l=el('label','chk');l.style.marginTop='10px';const c=el('input');c.type='checkbox';c.id=id;l.append(c,document.createTextNode(' '+label));f.append(l);return c;}
-function stepPill(j){if(!isChain(j))return [j.status,tone(j.status)];const d=nextDef(j);if(!d||!isOpen(j))return ['Closed','ok'];return [d.step+'/6 '+d.label+' \u00B7 '+d.owner_hint,d.step>=5?'gold':d.step>=4?'warn':''];}
+function stepPill(j){if(!isChain(j))return [j.status,tone(j.status)];const d=nextDef(j);if(!d||!isOpen(j))return ['Closed','ok'];if(j.awaiting_client)return ['Awaiting client \u00B7 '+awaitDays(j)+' d \u00B7 step '+d.step,'warn'];return [d.step+'/6 '+d.label+' \u00B7 '+ownerLabel(j,d),d.step>=5?'gold':d.step>=4?'warn':''];}
 
 function chainBlock(m,j){
   const defs=defsOf(j),done=stepsOf(j),last=lastStep(j);
@@ -333,11 +335,19 @@ function chainBlock(m,j){
   defs.forEach(d=>{const s=done.find(x=>x.step===d.step);const r=el('div','row static');
     const tick=el('div','tick'+(s?' on':d.step===last+1?' next':''),s?'\u2713':String(d.step));
     const L=el('div');L.style.minWidth='0';L.append(el('div','t',d.label));
-    L.append(el('div','m',s?(name(s.done_by)+' \u00B7 '+fmtTs(s.done_at)+(s.ref?' \u00B7 '+s.ref:'')+(s.note?' \u00B7 '+s.note:'')):('Usually '+d.owner_hint+(d.step===last+1?' \u00B7 waiting '+waitDays(j)+' day'+(waitDays(j)===1?'':'s'):''))));
+    L.append(el('div','m',s?(name(s.done_by)+' \u00B7 '+fmtTs(s.done_at)+(s.ref?' \u00B7 '+s.ref:'')+(s.note?' \u00B7 '+s.note:'')):('Usually '+ownerLabel(j,d)+(d.step===last+1?' \u00B7 waiting '+waitDays(j)+' day'+(waitDays(j)===1?'':'s'):''))));
     r.append(tick,L);l.append(r);});
   m.append(l);
   const nd=defs.find(d=>d.step===last+1);
   if(nd&&(S.isPartner||isMine(j,S.uid))){
+    if(j.awaiting_client){const n=el('div','notice','Awaiting client since '+fmtTs(j.awaiting_since)+' ('+awaitDays(j)+' day'+(awaitDays(j)===1?'':'s')+'). Reminders sent: '+(j.client_reminders||0)+(j.last_reminder?', last on '+fmt(j.last_reminder):'')+'. These days are not counted against staff.');m.append(n);
+      const br=el('div','btnrow');const r1=el('button','btn ghost','Reminded client today');const r2=el('button','btn','Client has replied');br.append(r1,r2);m.append(br);
+      r1.onclick=async()=>{if(await updateJob(j.id,{client_reminders:(j.client_reminders||0)+1,last_reminder:today()}))toast('Reminder noted');};
+      r2.onclick=async()=>{if(await updateJob(j.id,{awaiting_client:false}))toast('Back with the team');};}
+    else{const w=el('button','btn ghost sm','Waiting for the client');w.style.marginTop='10px';w.onclick=async()=>{if(await updateJob(j.id,{awaiting_client:true}))toast('Marked awaiting client');};m.append(w);}
+  }
+  if(nd&&nd.step===6&&!S.isPartner){m.append(el('div','note','Payment received is recorded by a partner.'));}
+  else if(nd&&(S.isPartner||isMine(j,S.uid))){
     const f=el('div','form');f.style.marginTop='10px';
     let ref=null,billDate,amt,gem,sub,recv,ramt,ron,short;
     if(nd.step===5){ref=field(f,'Bill no.','st_ref','text','','As in Tally');billDate=field(f,'Bill date','st_bdate','date',today());amt=field(f,'Bill amount (\u20B9)','st_amt','number','');sub=field(f,'Submitted to client on','st_sub','date','');gem=check(f,'Raised on GeM','st_gem');recv=check(f,'Stamped receiving taken','st_recv');}
@@ -351,7 +361,7 @@ function chainBlock(m,j){
       if(nd.step===5){const {error}=await sb.from('bills').insert({job_id:j.id,client_id:j.client_id,client_name:j.client_name,bill_no:ref.value.trim(),bill_date:billDate.value||today(),amount:Number(amt.value),on_gem:gem.checked,submitted_on:sub.value||null,receiving_taken:recv.checked,status:sub.value?'Submitted':'Raised',follow_up_by:staffIdByFirst('anand'),created_by:S.uid});if(error){b.disabled=false;return toast('Could not save the bill');}}
       if(nd.step===6){const bl=S.bills.find(x=>x.job_id===j.id);if(bl){const {error}=await sb.from('bills').update({received_amount:Number(ramt.value)||0,received_on:ron.value||today(),short_reason:short.value.trim(),status:'Paid',updated_at:new Date().toISOString()}).eq('id',bl.id);if(error){b.disabled=false;return toast('Could not update the bill');}}}
       const {error}=await sb.from('job_steps').insert({job_id:j.id,step:nd.step,done_by:S.uid,note:note.value.trim(),ref:ref?ref.value.trim():''});
-      if(error){b.disabled=false;return toast('Could not save');}
+      if(error){b.disabled=false;return toast(msg(error,'Could not save'));}
       toast(nd.label+' \u2713');refresh();};
     m.append(f);
   }
@@ -360,7 +370,7 @@ function chainBlock(m,j){
 function partnerExtras(m,j){
   m.append(el('div','sec','Fee (partners only)'));const fr=el('div','btnrow');const fi=el('input');fi.id='jd_fee';fi.type='number';fi.placeholder='Fee in \u20B9';fi.value=S.fees[j.id]!=null?S.fees[j.id]:'';const fb=el('button','btn ghost','Save fee');fb.style.flex='0 0 auto';
   fb.onclick=async()=>{const {error}=await sb.from('job_fees').upsert({job_id:j.id,fee:Number(fi.value)||null,set_by:S.uid,set_at:new Date().toISOString()});if(error)toast('Could not save');else{toast('Fee saved');refresh();}};fr.append(fi,fb);m.append(fr);
-  if(canDelete()){const d=el('button','btn ghost sm','Delete job');d.style.marginTop='16px';d.style.color='var(--bad)';let armed=false;d.onclick=async()=>{if(!armed){armed=true;d.textContent='Tap again to delete permanently';return;}const {error}=await sb.from('jobs').delete().eq('id',j.id);if(error)return toast('Could not delete');S.openJob=null;toast('Job deleted');refresh();};m.append(d);}
+  if(canDelete()){const d=el('button','btn ghost sm','Delete job');d.style.marginTop='16px';d.style.color='var(--bad)';let armed=false;d.onclick=async()=>{if(!armed){armed=true;d.textContent='Tap again to delete permanently';return;}const {error}=await sb.from('jobs').delete().eq('id',j.id);if(error)return toast(/foreign key/i.test(error.message||'')?'Time is logged on this job, so it cannot be deleted':'Could not delete');S.openJob=null;toast('Job deleted');refresh();};m.append(d);}
 }
 
 // ---------- periods ----------
@@ -372,9 +382,9 @@ function periodRange(){const td=today();const dow=(new Date(td+'T00:00:00').getD
 function workDays(from,to){let n=0;for(let x=from;x<=to;x=addDays(x,1)){if(new Date(x+'T00:00:00').getDay()!==0)n++;}return n;}
 function periodChips(m){const chips=el('div','chips');['Today','This week','Last week','This month'].forEach(p=>{const c=el('button','chip'+(S.period===p?' on':''),p);c.onclick=()=>{S.period=p;render();};chips.append(c);});m.append(chips);}
 function hbar(frac,lo){const h=el('div','hb'+(lo?' lo':''));const i=el('i');i.style.width=Math.max(0,Math.min(100,frac*100))+'%';h.append(i);return h;}
-function staffStats(uid){const [a,b]=periodRange();const mins=sumTime(uid,a,b);const exp=workDays(a,b)*480;const pend=pendingFor(uid);const oldest=pend.reduce((x,j)=>Math.max(x,waitDays(j)),0);const late=pend.filter(j=>j.due&&daysTo(j.due)<0&&filingPending(j)).length;
+function staffStats(uid){const [a,b]=periodRange();const mins=sumTime(uid,a,b);const exp=workDays(a,b)*480;const pend=pendingFor(uid);const aw=awaitingFor(uid);const oldest=pend.reduce((x,j)=>Math.max(x,waitDays(j)),0);const late=pend.filter(j=>j.due&&daysTo(j.due)<0&&filingPending(j)).length;
   let done=0;for(const id in S.steps)for(const s of S.steps[id])if(s.done_by===uid&&s.done_at.slice(0,10)>=a&&s.done_at.slice(0,10)<=b)done++;
-  return {mins,exp,util:exp?mins/exp:0,pend,oldest,late,done,a,b};}
+  return {mins,exp,util:exp?mins/exp:0,pend,aw,oldest,late,done,a,b};}
 
 // ---------- Today ----------
 function partnerToday(m){
@@ -394,7 +404,7 @@ function partnerToday(m){
   for(const uid of staffIds){const s=S.staff[uid];const r=el('button','row');const L=el('div');L.style.minWidth='0';L.style.flex='1';const t=sumTime(uid,td,td);const wkm=sumTime(uid,addDays(td,-((new Date(td+'T00:00:00').getDay()+6)%7)),td);const p=pendingFor(uid);const old=p.reduce((x,j)=>Math.max(x,waitDays(j)),0);
     L.append(el('div','t',s.name));
     const l1=el('div','m',hm(t)+' today \u00B7 '+hrs(wkm)+' h this week');if(t===0&&s.role!=='Partner')l1.style.color='var(--bad)';L.append(l1);
-    const l2=el('div','m',p.length+' job'+(p.length===1?'':'s')+' waiting on '+s.name.split(' ')[0]+(p.length?' \u00B7 oldest '+old+' day'+(old===1?'':'s'):''));if(old>=3)l2.style.color='var(--warn)';L.append(l2);
+    const l2=el('div','m',p.length+' job'+(p.length===1?'':'s')+' waiting on '+s.name.split(' ')[0]+(p.length?' \u00B7 oldest '+old+' day'+(old===1?'':'s'):'')+' \u00B7 '+awaitingFor(uid).length+' awaiting client');if(old>=3)l2.style.color='var(--warn)';L.append(l2);
     r.append(L);r.onclick=()=>{S.openStaff=uid;S.period='This week';render();};tl.append(r);}
   m.append(tl);
   m.append(el('div','sec','Filing overdue and due this week'));const dl=el('div','list');const dd=over.concat(wk);
@@ -412,6 +422,7 @@ function staffToday(m){
   m.append(el('div','sec','Waiting for you'));const l=el('div','list');
   if(!wait.length)l.append(el('div','empty','Nothing is waiting on you right now.'));
   wait.slice(0,40).forEach(j=>l.append(jobRow(j,()=>{S.openJob=j.id;render();},waitDays(j)+' d waiting')));m.append(l);
+  const aw=awaitingFor(S.uid);if(aw.length){m.append(el('div','sec','Awaiting client ('+aw.length+')'));const al=el('div','list');aw.slice(0,40).forEach(j=>al.append(jobRow(j,()=>{S.openJob=j.id;render();},(j.client_reminders||0)+' reminders')));m.append(al);}
 }
 
 // ---------- Team ----------
@@ -423,7 +434,7 @@ function teamTab(m){
   for(const uid of ids){const s=S.staff[uid];const st=staffStats(uid);const r=el('button','row');const L=el('div');L.style.minWidth='0';L.style.flex='1';
     const top=el('div');top.style.cssText='display:flex;justify-content:space-between;gap:8px;align-items:baseline';top.append(el('span','t',s.name),el('span','m',hrs(st.mins)+' of '+hrs(st.exp)+' h \u00B7 '+Math.round(st.util*100)+'%'));L.append(top);
     const hb=hbar(st.util,st.util<0.75&&s.role!=='Partner');hb.style.margin='6px 0';L.append(hb);
-    const l2=el('div','m',st.pend.length+' waiting'+(st.pend.length?' (oldest '+st.oldest+' d)':'')+' \u00B7 '+st.late+' past due \u00B7 '+st.done+' steps done');if(st.late||st.oldest>=3)l2.style.color='var(--warn)';L.append(l2);
+    const l2=el('div','m',st.pend.length+' waiting'+(st.pend.length?' (oldest '+st.oldest+' d)':'')+' \u00B7 '+st.aw.length+' awaiting client \u00B7 '+st.late+' past due \u00B7 '+st.done+' steps done');if(st.late||st.oldest>=3)l2.style.color='var(--warn)';L.append(l2);
     r.append(L);r.onclick=()=>{S.openStaff=uid;render();};l.append(r);}
   m.append(l);
   m.append(el('div','note','Expected hours count Monday to Saturday at 8 hours a day. Time older than 45 days is not loaded here.'));
@@ -453,6 +464,7 @@ function staffDetail(m,uid){
   m.append(el('div','sec','Waiting on '+first+' ('+st.pend.length+')'));const pl=el('div','list');
   if(!st.pend.length)pl.append(el('div','empty','Nothing is waiting on '+first+'.'));
   st.pend.slice().sort((a,b)=>waitDays(b)-waitDays(a)).slice(0,60).forEach(j=>pl.append(jobRow(j,()=>{S.openJob=j.id;render();},waitDays(j)+' d waiting')));m.append(pl);
+  if(st.aw.length){m.append(el('div','sec','Awaiting client ('+st.aw.length+')'));const al=el('div','list');st.aw.slice().sort((a,b)=>awaitDays(b)-awaitDays(a)).forEach(j=>al.append(jobRow(j,()=>{S.openJob=j.id;render();},(j.client_reminders||0)+' reminders')));m.append(al);}
   const dk=Object.keys(doneJobs);
   m.append(el('div','sec','Steps completed ('+st.done+')'));const cl=el('div','list');
   if(!dk.length)cl.append(el('div','empty','No steps completed in this period.'));
@@ -539,9 +551,47 @@ function tenderDetail(m,t){
 function moreTab(m){
   m.append(el('h1',null,'More'));const l=el('div','list');
   const soon=S.tenders.filter(tSoon).length;
-  for(const [t,sub,go] of [['Tenders',soon+' closing within 7 days \u00B7 '+S.tenders.length+' in all','Tenders'],['Clients',Object.keys(S.clients).length+' clients','Clients'],['My time','Log your own hours','Time']]){const r=el('button','row');const L=el('div');L.append(el('div','t',t),el('div','m',sub));r.append(L);r.onclick=()=>{S.tab=go;render();};l.append(r);}
+  for(const [t,sub,go] of [['Tenders',soon+' closing within 7 days \u00B7 '+S.tenders.length+' in all','Tenders'],['Clients',Object.keys(S.clients).length+' clients','Clients'],['Recurring jobs',(S.recurring||[]).filter(r=>r.active).length+' created automatically on the 1st','Recurring'],['My time','Log your own hours','Time']]){const r=el('button','row');const L=el('div');L.append(el('div','t',t),el('div','m',sub));r.append(L);r.onclick=()=>{S.tab=go;render();};l.append(r);}
   m.append(l);
   m.append(el('div','note','GST, TDS and concurrent-audit jobs are created automatically at 6:00 am on the 1st of each month for every regular client. Quarterly jobs (TDS, QRMP GST, CITCO VAT) are created on 1 Jan, 1 Apr, 1 Jul and 1 Oct.'));
+}
+
+// ---------- Recurring ----------
+const REC_SERVICES=['GSTR-1','GSTR-3B','GSTR-7','TDS return','Concurrent audit','VAT return (CITCO)'];
+function recurringTab(m){
+  const back=el('button','back','\u2039 More');back.onclick=()=>{S.tab='More';render();};m.append(back);
+  m.append(el('h1',null,'Recurring jobs'));const all=S.recurring||[];
+  m.append(el('p','sub',all.filter(r=>r.active).length+' active. Monthly ones are created on the 1st of every month; quarterly ones on 1 Jan, Apr, Jul and Oct.'));
+  const add=el('button','btn ghost sm','+ Add recurring job');m.append(add);
+  const run=el('button','btn ghost sm','Create this period\u2019s jobs now');run.style.marginLeft='8px';run.onclick=async()=>{run.disabled=true;const {data,error}=await sb.rpc('run_recurring_now');run.disabled=false;if(error)return toast(msg(error,'Could not run'));toast(data+' job'+(data===1?'':'s')+' created');refresh();};m.append(run);
+  add.onclick=()=>{const f=el('div','form');f.style.marginTop='10px';const cl=Object.values(S.clients).sort((a,b)=>a.name.localeCompare(b.name));
+    f.append(lab('Client'));const cs=el('select');cs.id='rc_client';cl.forEach(c=>{const o=el('option',null,c.name);o.value=c.id;cs.append(o);});f.append(cs);
+    f.append(lab('Service'));const ss=el('select');ss.id='rc_service';REC_SERVICES.forEach(x=>ss.append(el('option',null,x)));f.append(ss);
+    f.append(lab('How often'));const fs=el('select');fs.id='rc_freq';['Monthly','Quarterly'].forEach(x=>fs.append(el('option',null,x)));f.append(fs);
+    f.append(lab('People on the job'));const as=staffChecks('rc_assign',[]);f.append(as);
+    const row=el('div','btnrow');row.style.marginTop='12px';const save=el('button','btn','Save');const cancel=el('button','btn ghost','Cancel');row.append(save,cancel);f.append(row);cancel.onclick=()=>render();
+    save.onclick=async()=>{save.disabled=true;const {error}=await sb.from('recurring').insert({client_id:cs.value,service:ss.value,freq:fs.value,assignees:checked(as),active:true});if(error){save.disabled=false;return toast(error.code==='23505'?'This client already has that recurring job':'Could not save');}toast('Added');refresh();};
+    m.insertBefore(f,add.nextSibling);add.disabled=true;};
+  if(!S.rf)S.rf='All';const chips=el('div','chips');chips.style.marginTop='8px';['All','Monthly','Quarterly','Paused'].forEach(x=>{const c=el('button','chip'+(S.rf===x?' on':''),x);c.onclick=()=>{S.rf=x;render();};chips.append(c);});m.append(chips);
+  const q=el('input');q.id='rc_search';q.placeholder='Search client';q.value=S.rq||'';q.oninput=()=>{S.rq=q.value;draw();};m.append(q);
+  const l=el('div','list');l.style.marginTop='10px';m.append(l);
+  const cname=r=>(S.clients[r.client_id]||{}).name||r.client_id;
+  function draw(){l.textContent='';const needle=(S.rq||'').toLowerCase();
+    const list=all.filter(r=>(S.rf==='All'||(S.rf==='Paused'?!r.active:r.freq===S.rf))&&cname(r).toLowerCase().indexOf(needle)>=0).sort((a,b)=>cname(a).localeCompare(cname(b))||a.service.localeCompare(b.service));
+    if(!list.length)l.append(el('div','empty','Nothing here.'));
+    list.forEach(r=>{const wrap=el('div');wrap.style.borderBottom='1px solid var(--line)';const row=el('div','row static');row.style.borderBottom='0';const L=el('div');L.style.minWidth='0';L.style.flex='1';
+      L.append(el('div','t',cname(r)+' \u00B7 '+r.service));L.append(el('div','m',r.freq+' \u00B7 '+((r.assignees||[]).map(name).join(', ')||'nobody assigned')+(r.active?'':' \u00B7 paused')));
+      const ed=el('button','btn ghost sm','Edit');row.append(L,ed);wrap.append(row);
+      ed.onclick=()=>{if(wrap.querySelector('.form')){wrap.querySelector('.form').remove();return;}const f=el('div','form');f.style.margin='0 12px 12px';
+        f.append(lab('People on the job'));const as=staffChecks('rc_e_'+r.id,r.assignees||[]);f.append(as);
+        f.append(lab('How often'));const fs=el('select');['Monthly','Quarterly'].forEach(x=>fs.append(el('option',null,x)));fs.value=r.freq;f.append(fs);
+        const br=el('div','btnrow');br.style.marginTop='12px';const sv=el('button','btn sm','Save');const pz=el('button','btn ghost sm',r.active?'Pause':'Resume');const rm=el('button','btn ghost sm','Remove');rm.style.color='var(--bad)';br.append(sv,pz,rm);f.append(br);
+        const upd=async(patch,msg)=>{const {error}=await sb.from('recurring').update(patch).eq('id',r.id);if(error)toast('Could not save');else{toast(msg);refresh();}};
+        sv.onclick=()=>upd({assignees:checked(as),freq:fs.value},'Saved');pz.onclick=()=>upd({active:!r.active},r.active?'Paused':'Resumed');
+        let armed=false;rm.onclick=async()=>{if(!armed){armed=true;rm.textContent='Tap again';return;}const {error}=await sb.from('recurring').delete().eq('id',r.id);if(error)toast('Could not remove');else{toast('Removed');refresh();}};
+        wrap.append(f);};
+      l.append(wrap);});}
+  draw();
 }
 
 // ---------- auth ----------
@@ -565,7 +615,7 @@ function showSetPassword(){
   const f=el('div','form');f.append(lab('New password (8+ characters)'));const p=el('input');p.id='sp_pw';p.type='password';p.autocomplete='new-password';f.append(p);
   f.append(lab('Again'));const p2=el('input');p2.id='sp_pw2';p2.type='password';p2.autocomplete='new-password';f.append(p2);
   const err=el('div','err');f.append(err);const b=el('button','btn','Save and continue');f.append(b);w.append(f);m.append(w);
-  b.onclick=async()=>{if(p.value.length<8)return err.textContent='At least 8 characters.';if(p.value!==p2.value)return err.textContent='The two passwords differ.';b.disabled=true;const {error}=await sb.auth.updateUser({password:p.value});if(error){err.textContent='Could not save: '+error.message;b.disabled=false;return;}history.replaceState(null,'',location.pathname);toast('Password saved');start();};
+  b.onclick=async()=>{if(p.value.length<8)return err.textContent='At least 8 characters.';if(p.value!==p2.value)return err.textContent='The two passwords differ.';b.disabled=true;const {error}=await sb.auth.updateUser({password:p.value});if(error){err.textContent='Could not save: '+error.message;b.disabled=false;return;}recovering=false;history.replaceState(null,'',location.pathname);toast('Password saved');start();};
 }
 async function start(){
   const {data:{session}}=await sb.auth.getSession();
@@ -578,12 +628,14 @@ async function start(){
   const who=$('#who');who.textContent='';who.append(document.createTextNode(S.me.name));const so=el('button','signout','Sign out');so.onclick=()=>sb.auth.signOut();who.append(so);
   S.ready=true;subscribe();render();
 }
+let recovering=location.hash.indexOf('type=recovery')>=0||location.hash.indexOf('type=invite')>=0;
 sb.auth.onAuthStateChange((event,session)=>{
-  if(event==='PASSWORD_RECOVERY'){showSetPassword();return;}
+  if(event==='PASSWORD_RECOVERY'){recovering=true;showSetPassword();return;}
   if(event==='SIGNED_OUT'){S.ready=false;if(S.channel){sb.removeChannel(S.channel);S.channel=null;}showLogin();return;}
+  if(event==='SIGNED_IN'&&recovering){showSetPassword();return;}
   if(event==='SIGNED_IN'&&!S.ready){start();}
 });
-if(location.hash.indexOf('type=recovery')>=0){/* handled by PASSWORD_RECOVERY event */}else{start();}
+if(!recovering){start();}
 })();
 </script>
 </body>
