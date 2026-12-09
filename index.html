@@ -121,7 +121,7 @@ const OFFICES=["Kolkata","Port Blair","Chandigarh"];
 const tone=s=>s==="Filed / Completed"||s==="Closed"?"ok":s==="Ready for review"||s==="Under review"?"gold":s==="Awaiting documents"?"warn":"";
 const daysTo=d=>Math.round((new Date(d+'T00:00:00')-new Date(today()+'T00:00:00'))/86400000);
 
-const S={uid:null,me:null,staff:{},clients:{},jobs:{},time:[],isPartner:false,tab:'Today',openJob:null,openClient:null,openBill:null,openTender:null,openStaff:null,sel:null,dur:0,note:'',filter:'Open',period:'This week',tf:null,steps:{},defs:{},bills:[],tenders:[],fees:{},email:null,ready:false,channel:null};
+const S={uid:null,me:null,staff:{},clients:{},jobs:{},time:[],isPartner:false,tab:'Today',openJob:null,openClient:null,openBill:null,openTender:null,openStaff:null,sel:null,dur:0,note:'',sheets:{},filter:'Open',period:'This week',tf:null,steps:{},defs:{},bills:[],tenders:[],fees:{},email:null,ready:false,channel:null};
 
 // ---------- data ----------
 async function loadAll(){
@@ -141,6 +141,7 @@ async function loadAll(){
   S.bills=bl.data||[];S.tenders=tn.data||[];
   S.fees={};(fe.data||[]).forEach(f=>{S.fees[f.job_id]=f.fee;});
   const rc=await all('recurring','id');S.recurring=rc.data||[];
+  const ts=await all('timesheets','date',q=>q.gte('date',from));S.sheets={};(ts.data||[]).forEach(x=>{S.sheets[x.user_id+'|'+x.date]=x;});
   const me=S.staff[S.uid];S.isPartner=!!(me&&me.role==='Partner');
 }
 function subscribe(){
@@ -233,10 +234,25 @@ function timeTab(m){
   const bar=el('div','bar');const i=el('i');i.style.width=Math.min(100,t/480*100)+'%';i.style.background=t>=360?'var(--ok)':'var(--warn)';bar.append(i);m.append(bar);
   m.append(el('div','sec','1. Pick the job'));
   const mine=sortedJobs(j=>isOpen(j)&&(isMine(j,S.uid)||S.isPartner));const wf=firstOf(S.uid);mine.sort((a,b)=>(waitingOwners(b).indexOf(wf)>=0)-(waitingOwners(a).indexOf(wf)>=0));
-  if(mine.length>12){const sq=el('input');sq.id='t_search';sq.placeholder='Search client ('+mine.length+' jobs)';sq.value=S.tq||'';sq.onchange=()=>{S.tq=sq.value;render();};m.append(sq);}
-  const tq=(S.tq||'').toLowerCase();const chips=el('div','chips');
-  mine.filter(j=>!tq||(j.client_name||'').toLowerCase().indexOf(tq)>=0).slice(0,12).forEach(j=>{const c=el('button','chip'+(S.sel===j.id?' on':''),(j.client_name||'').split(' ').slice(0,2).join(' ')+' · '+j.service);c.onclick=()=>{S.sel=j.id;render();};chips.append(c);});
-  const other=el('button','chip'+(S.sel==='_other'?' on':''),'Office / other');other.onclick=()=>{S.sel='_other';render();};chips.append(other);m.append(chips);
+  const selJ=(S.sel&&S.sel!=='_other')?S.jobs[S.sel]:null;
+  if(S.sel){
+    const pr=el('div','row static');pr.style.borderColor='var(--navy)';
+    const L=el('div');L.style.minWidth='0';L.style.flex='1';
+    L.append(el('div','t',selJ?selJ.client_name:'Office / other'),el('div','m',selJ?(selJ.service+' · '+(selJ.period||'')+' · due '+fmt(selJ.due)):'Not against any job'));
+    const ch=el('button','btn ghost sm','Change');ch.onclick=()=>{S.sel=null;S.tq='';render();};
+    pr.append(L,ch);m.append(pr);
+  } else {
+    const sq=el('input');sq.id='t_search';sq.placeholder='Search '+mine.length+' jobs by client or service';sq.value=S.tq||'';sq.setAttribute('autocomplete','off');m.append(sq);
+    const l0=el('div','list');l0.style.marginTop='8px';const note0=el('div','m');note0.style.margin='6px 0 0';
+    const rows=mine.slice(0,500).map(j=>{const r=jobRow(j,()=>{S.sel=j.id;S.tq='';render();},'');r.__k=((j.client_name||'')+' '+(j.service||'')+' '+(j.period||'')).toLowerCase();l0.append(r);return r;});
+    const oth=el('button','row');const oL=el('div');oL.append(el('div','t','Office / other'),el('div','m','Admin, travel, reading — anything not against a job'));oth.append(oL);oth.onclick=()=>{S.sel='_other';S.tq='';render();};
+    const applyFilter=()=>{const q=(sq.value||'').trim().toLowerCase();let shown=0;const cap=q?25:6;
+      rows.forEach(r=>{const ok=!q||r.__k.indexOf(q)>=0;const show=ok&&shown<cap;if(show)shown++;r.hidden=!show;});
+      note0.textContent=q?(shown?shown+' job'+(shown===1?'':'s')+' match “'+sq.value.trim()+'”':'No job matches “'+sq.value.trim()+'”. Check the spelling, or use Office / other.'):(mine.length>6?'Showing the 6 most urgent of '+mine.length+'. Type above to find any other.':'');};
+    sq.oninput=()=>{S.tq=sq.value;applyFilter();};
+    l0.append(oth);m.append(l0,note0);applyFilter();
+    if(S.tq){setTimeout(()=>{const e=$('#t_search');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}},0);}
+  }
   m.append(el('div','sec','2. Tap how long'));
   const row=el('div','chips');
   [15,30,45,60,90,120,180,240,300,360].forEach(mm=>{const b=el('button','chip'+(S.dur===mm?' on':''),hm(mm));b.onclick=()=>{S.dur=(S.dur===mm?0:mm);render();};row.append(b);});
@@ -250,6 +266,16 @@ function timeTab(m){
   const add=el('button','btn','Add to timesheet');add.style.width='100%';add.disabled=!(S.sel&&S.dur);
   add.onclick=async()=>{add.disabled=true;add.textContent='Saving\u2026';const ok=await addTime(S.sel,S.dur,($('#t_note')?$('#t_note').value:(S.note||'')).trim());if(ok){S.dur=0;S.note='';render();}else{add.disabled=false;add.textContent='Add to timesheet';}};
   m.append(add);
+  m.append(el('div','sec','Submit the day'));
+  const sh=S.sheets[S.uid+'|'+td];
+  if(sh&&sh.minutes===t){m.append(el('div','notice','Submitted at '+fmtTs(sh.submitted_at)+' with '+hm(t)+'. If you log more time, submit again.'));}
+  else{
+    const sbox=el('div');
+    sbox.append(el('div','m',sh?('You submitted '+hm(sh.minutes)+' earlier; you now have '+hm(t)+' logged.'):'Submit once your day is done, so the partners know your timesheet is complete.'));
+    const sub=el('button','btn',sh?('Submit again \u2014 '+hm(t)):('Submit '+hm(t)+' for today'));sub.style.cssText='width:100%;margin-top:8px';sub.disabled=!t;
+    sub.onclick=async()=>{sub.disabled=true;sub.textContent='Submitting\u2026';const {error}=await sb.from('timesheets').upsert({user_id:S.uid,date:td,minutes:t},{onConflict:'user_id,date'});if(error){toast(msg(error,'Could not submit'));sub.disabled=false;sub.textContent='Submit '+hm(t)+' for today';}else{toast('Timesheet submitted');refresh();}};
+    sbox.append(sub);m.append(sbox);
+  }
   m.append(el('div','sec',"Today's entries"));const l=el('div','list');
   const ents=S.time.filter(e=>e.user_id===S.uid&&e.date===td).sort((a,b)=>a.created_at<b.created_at?1:-1);
   if(!ents.length)l.append(el('div','empty','Nothing logged yet today.'));
@@ -427,7 +453,7 @@ function staffToday(m){
   m.append(el('p','sub',wait.length+' job'+(wait.length===1?'':'s')+' waiting for you'));
   const td=today();const t=sumTime(S.uid,td,td);
   const card=el('button','row');card.style.background='var(--surf)';card.style.border='1px solid var(--line)';card.style.borderRadius='8px';
-  const L=el('div');L.append(el('div','big',hm(t)));L.append(el('div','m','of 8:00 today. Tap to log time.'));card.append(L);card.onclick=()=>{S.tab='Time';render();};m.append(card);
+  const L=el('div');L.append(el('div','big',hm(t)));const shd=S.sheets[S.uid+'|'+today()];L.append(el('div','m','of 8:00 today. '+(shd&&shd.minutes===t?'Submitted.':'Tap to log and submit time.')));card.append(L);card.onclick=()=>{S.tab='Time';render();};m.append(card);
   const fb=S.bills.filter(b=>billOpen(b)&&b.follow_up_by===S.uid);
   if(fb.length){m.append(el('div','sec','Bills to follow up'));const l=el('div','list');const r=el('button','row');const L2=el('div');L2.append(el('div','t',fb.length+' unpaid bill'+(fb.length===1?'':'s')),el('div','m',fb.filter(b=>billAge(b)>90).length+' stuck over 90 days'));r.append(L2);r.onclick=()=>{S.tab='Bills';render();};l.append(r);m.append(l);}
   m.append(el('div','sec','Waiting for you'));const l=el('div','list');
@@ -445,7 +471,8 @@ function teamTab(m){
   for(const uid of ids){const s=S.staff[uid];const st=staffStats(uid);const r=el('button','row');const L=el('div');L.style.minWidth='0';L.style.flex='1';
     const top=el('div');top.style.cssText='display:flex;justify-content:space-between;gap:8px;align-items:baseline';top.append(el('span','t',s.name),el('span','m',hrs(st.mins)+' of '+hrs(st.exp)+' h \u00B7 '+Math.round(st.util*100)+'%'));L.append(top);
     const hb=hbar(st.util,st.util<0.75&&s.role!=='Partner');hb.style.margin='6px 0';L.append(hb);
-    const l2=el('div','m',st.pend.length+' waiting'+(st.pend.length?' (oldest '+st.oldest+' d)':'')+' \u00B7 '+st.aw.length+' awaiting client \u00B7 '+st.late+' past due \u00B7 '+st.done+' steps done');if(st.late||st.oldest>=3)l2.style.color='var(--warn)';L.append(l2);
+    const tsh=S.sheets[uid+'|'+today()];const subTxt=s.role==='Partner'?'':(tsh?' \u00B7 submitted '+fmtTs(tsh.submitted_at).split(', ').pop():' \u00B7 today not submitted');
+    const l2=el('div','m',st.pend.length+' waiting'+(st.pend.length?' (oldest '+st.oldest+' d)':'')+' \u00B7 '+st.aw.length+' awaiting client \u00B7 '+st.late+' past due \u00B7 '+st.done+' steps done'+subTxt);if(st.late||st.oldest>=3)l2.style.color='var(--warn)';L.append(l2);
     r.append(L);r.onclick=()=>{S.openStaff=uid;render();};l.append(r);}
   m.append(l);
   m.append(el('div','note','Expected hours count Monday to Saturday at 8 hours a day. Time older than 45 days is not loaded here.'));
