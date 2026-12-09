@@ -174,7 +174,7 @@ function jobsTab(m){
   m.append(el('h1',null,'Jobs'));
   m.append(el('p','sub',S.isPartner?'All jobs in the firm.':'Only jobs assigned to you.'));
   const chips=el('div','chips');
-  const filters=['Open','Overdue','Due in 7 days','Step 1 Data','Step 2 Process','Step 3 File','Step 4 To billing','Step 5 Bill','Step 6 Payment','Awaiting client','Unassigned','Closed','All'];
+  const filters=['Open','Overdue','Due in 7 days','Step 1 Data','Step 2 Process','Step 3 File','Step 4 To billing','Step 5 Bill','Step 6 Payment','Awaiting client','Unassigned','Closed','Removed','All'];
   for(const f of filters){const c=el('button','chip'+(S.filter===f?' on':''),f);c.onclick=()=>{S.filter=f;render();};chips.append(c);}
   m.append(chips);
   if(canCreate()){const b=el('button','btn ghost sm','+ New job');b.onclick=()=>newJobForm(m);m.append(b);}
@@ -183,7 +183,7 @@ function jobsTab(m){
   if(!list.length)l.append(el('div','empty','No jobs match.'));
   list.forEach(j=>l.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(l);
 }
-function matchFilter(j){const f=S.filter;if(f==='All')return true;if(f==='Open')return isOpen(j);if(f==='Overdue')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)<0;if(f==='Due in 7 days')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)>=0&&daysTo(j.due)<=7;if(f==='Unassigned')return isOpen(j)&&unassigned(j);if(f==='Closed')return !isOpen(j);if(f==='Awaiting client')return isOpen(j)&&!!j.awaiting_client;if(f.indexOf('Step ')===0)return isOpen(j)&&isChain(j)&&lastStep(j)+1===Number(f.slice(5,6));return j.status===f;}
+function matchFilter(j){const f=S.filter;if(f==='Removed')return !!j.cancelled;if(j.cancelled)return false;if(f==='All')return true;if(f==='Open')return isOpen(j);if(f==='Overdue')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)<0;if(f==='Due in 7 days')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)>=0&&daysTo(j.due)<=7;if(f==='Unassigned')return isOpen(j)&&unassigned(j);if(f==='Closed')return !isOpen(j);if(f==='Awaiting client')return isOpen(j)&&!!j.awaiting_client;if(f.indexOf('Step ')===0)return isOpen(j)&&isChain(j)&&lastStep(j)+1===Number(f.slice(5,6));return j.status===f;}
 function newJobForm(m,presetClient){
   const f=el('div','form');f.style.marginTop='10px';
   const cl=Object.values(S.clients).sort((a,b)=>a.name.localeCompare(b.name));
@@ -343,8 +343,8 @@ function lastStep(j){return stepsOf(j).reduce((a,s)=>Math.max(a,s.step),0);}
 function defsOf(j){return S.defs[family(j.service)]||[];}
 function nextDef(j){const n=lastStep(j)+1;return defsOf(j).find(d=>d.step===n)||null;}
 function isChain(j){return defsOf(j).length>0;}
-function isOpen(j){return isChain(j)?(lastStep(j)<6&&j.status!=='Closed'):OPEN(j.status);}
-function filingPending(j){return isChain(j)?lastStep(j)<3:OPEN(j.status);}
+function isOpen(j){if(j.cancelled)return false;return isChain(j)?(lastStep(j)<6&&j.status!=='Closed'):OPEN(j.status);}
+function filingPending(j){if(j.cancelled)return false;return isChain(j)?lastStep(j)<3:OPEN(j.status);}
 function firstOf(uid){return name(uid).trim().split(/\s+/)[0].toLowerCase();}
 function ownersOf(j,d){if(!d)return [];const h=String(d.owner_hint).toLowerCase();const c=S.clients[j.client_id];if(h==='anand'&&!(c&&c.office==='Port Blair')){if(family(j.service)==='compliance')return ['prakash'];return assignees(j).map(firstOf).filter(f=>f!=='sanchita');}return [h];}
 function waitingOwners(j){return ownersOf(j,nextDef(j));}
@@ -407,7 +407,32 @@ function chainBlock(m,j){
 function partnerExtras(m,j){
   m.append(el('div','sec','Fee (partners only)'));const fr=el('div','btnrow');const fi=el('input');fi.id='jd_fee';fi.type='number';fi.placeholder='Fee in \u20B9';fi.value=S.fees[j.id]!=null?S.fees[j.id]:'';const fb=el('button','btn ghost','Save fee');fb.style.flex='0 0 auto';
   fb.onclick=async()=>{const {error}=await sb.from('job_fees').upsert({job_id:j.id,fee:Number(fi.value)||null,set_by:S.uid,set_at:new Date().toISOString()});if(error)toast('Could not save');else{toast('Fee saved');refresh();}};fr.append(fi,fb);m.append(fr);
-  if(canDelete()){const d=el('button','btn ghost sm','Delete job');d.style.marginTop='16px';d.style.color='var(--bad)';let armed=false;d.onclick=async()=>{if(!armed){armed=true;d.textContent='Tap again to delete permanently';return;}const {error}=await sb.from('jobs').delete().eq('id',j.id);if(error)return toast(/foreign key/i.test(error.message||'')?'Time is logged on this job, so it cannot be deleted':'Could not delete');S.openJob=null;toast('Job deleted');refresh();};m.append(d);}
+  if(canDelete()){
+    const nSteps=stepsOf(j).length, nTime=S.time.filter(e=>e.job_id===j.id).length;
+    m.append(el('div','sec','Remove this job'));
+    const rf=el('div','form');
+    if(j.cancelled){
+      rf.append(el('div','notice','Removed on '+fmtTs(j.cancelled_at)+'. Reason: '+(j.cancel_reason||'\u2014')+'. The time logged against it has been kept.'));
+      const un=el('button','btn ghost sm','Put the job back');
+      un.onclick=async()=>{const {error}=await sb.from('jobs').update({cancelled:false,cancelled_at:null,cancel_reason:null}).eq('id',j.id);if(error)toast(msg(error,'Could not restore'));else{toast('Job restored');refresh();}};
+      rf.append(un);
+    } else {
+      rf.append(el('div','m',(nSteps||nTime)?('This job has '+nSteps+' step'+(nSteps===1?'':'s')+' marked and '+nTime+' time entr'+(nTime===1?'y':'ies')+'. It will be removed from every list but the time logged stays on the timesheets.'):'Nothing has been done on this job yet, so it will be deleted outright.'));
+      const rr=field(rf,'Reason','jd_rsn','text','','Created by mistake');
+      const d=el('button','btn ghost sm',(nSteps||nTime)?'Remove this job':'Delete this job');d.style.marginTop='10px';d.style.color='var(--bad)';
+      let armed=false;
+      d.onclick=async()=>{
+        if(!rr.value.trim()||rr.value.trim().length<3)return toast('Give a short reason');
+        if(!armed){armed=true;d.textContent='Tap again to confirm';return;}
+        d.disabled=true;
+        const {data,error}=await sb.rpc('cancel_job',{p_job:j.id,p_reason:rr.value.trim()});
+        if(error){toast(msg(error,'Could not remove the job'));d.disabled=false;armed=false;d.textContent='Remove this job';return;}
+        toast(String(data).indexOf('deleted')===0?'Job deleted':'Job removed');clearOpen();refresh();
+      };
+      rf.append(d);
+    }
+    m.append(rf);
+  }
 }
 
 // ---------- periods ----------
