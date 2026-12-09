@@ -471,8 +471,9 @@ function teamTab(m){
   for(const uid of ids){const s=S.staff[uid];const st=staffStats(uid);const r=el('button','row');const L=el('div');L.style.minWidth='0';L.style.flex='1';
     const top=el('div');top.style.cssText='display:flex;justify-content:space-between;gap:8px;align-items:baseline';top.append(el('span','t',s.name),el('span','m',hrs(st.mins)+' of '+hrs(st.exp)+' h \u00B7 '+Math.round(st.util*100)+'%'));L.append(top);
     const hb=hbar(st.util,st.util<0.75&&s.role!=='Partner');hb.style.margin='6px 0';L.append(hb);
-    const tsh=S.sheets[uid+'|'+today()];const subTxt=s.role==='Partner'?'':(tsh?' \u00B7 submitted '+fmtTs(tsh.submitted_at).split(', ').pop():' \u00B7 today not submitted');
-    const l2=el('div','m',st.pend.length+' waiting'+(st.pend.length?' (oldest '+st.oldest+' d)':'')+' \u00B7 '+st.aw.length+' awaiting client \u00B7 '+st.late+' past due \u00B7 '+st.done+' steps done'+subTxt);if(st.late||st.oldest>=3)l2.style.color='var(--warn)';L.append(l2);
+    const tsh=S.sheets[uid+'|'+today()];const livem=sumTime(uid,today(),today());
+    const subTxt=s.role==='Partner'?'':(tsh?(tsh.minutes===livem?' \u00B7 submitted '+fmtTs(tsh.submitted_at).split(', ').pop():' \u00B7 CHANGED after submitting '+hm(tsh.minutes)):' \u00B7 today not submitted');
+    const l2=el('div','m',st.pend.length+' waiting'+(st.pend.length?' (oldest '+st.oldest+' d)':'')+' \u00B7 '+st.aw.length+' awaiting client \u00B7 '+st.late+' past due \u00B7 '+st.done+' steps done'+subTxt);if(st.late||st.oldest>=3||(tsh&&tsh.minutes!==livem))l2.style.color='var(--warn)';L.append(l2);
     r.append(L);r.onclick=()=>{S.openStaff=uid;render();};l.append(r);}
   m.append(l);
   m.append(el('div','note','Expected hours count Monday to Saturday at 8 hours a day. Time older than 45 days is not loaded here.'));
@@ -488,7 +489,12 @@ function staffDetail(m,uid){
   const ents=S.time.filter(e=>e.user_id===uid&&e.date>=st.a&&e.date<=st.b);
   m.append(el('div','sec','Day by day'));const dl=el('div','list');
   for(let x=st.a;x<=st.b;x=addDays(x,1)){const d=new Date(x+'T00:00:00');const mm=ents.filter(e=>e.date===x).reduce((a,e)=>a+e.minutes,0);if(d.getDay()===0&&!mm)continue;const lo=mm<360;
-    const r=el('div','row static');const a=el('div','m',d.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}));a.style.flex='0 0 92px';const v=el('div','r',hm(mm));if(lo&&x<today())v.style.color='var(--bad)';r.append(a,hbar(mm/480,lo&&x<today()),v);dl.append(r);}
+    const r=el('div','row static');const a=el('div','m',d.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}));a.style.flex='0 0 92px';const v=el('div','r',hm(mm));if(lo&&x<today())v.style.color='var(--bad)';
+    const dsh=S.sheets[uid+'|'+x];const sm=el('div','m');sm.style.cssText='flex:0 0 112px;text-align:right';
+    if(dsh&&dsh.minutes===mm){sm.textContent='submitted';}
+    else if(dsh){sm.textContent='changed after submit';sm.style.color='var(--bad)';}
+    else if(mm&&x<today()){sm.textContent='not submitted';sm.style.color='var(--warn)';}
+    r.append(a,hbar(mm/480,lo&&x<today()),sm,v);dl.append(r);}
   m.append(dl);
   m.append(el('div','sec','Where the time went'));const wl=el('div','list');const by={};
   ents.forEach(e=>{const k=e.job_id||'_other';by[k]=(by[k]||0)+e.minutes;});
@@ -502,7 +508,8 @@ function staffDetail(m,uid){
   m.append(el('div','sec','Waiting on '+first+' ('+st.pend.length+')'));const pl=el('div','list');
   if(!st.pend.length)pl.append(el('div','empty','Nothing is waiting on '+first+'.'));
   st.pend.slice().sort((a,b)=>waitDays(b)-waitDays(a)).slice(0,60).forEach(j=>pl.append(jobRow(j,()=>{S.openJob=j.id;render();},waitDays(j)+' d waiting')));m.append(pl);
-  if(st.aw.length){m.append(el('div','sec','Awaiting client ('+st.aw.length+')'));const al=el('div','list');st.aw.slice().sort((a,b)=>awaitDays(b)-awaitDays(a)).forEach(j=>al.append(jobRow(j,()=>{S.openJob=j.id;render();},(j.client_reminders||0)+' reminders')));m.append(al);}
+  if(st.aw.length){const awLate=st.aw.filter(j=>j.due&&daysTo(j.due)<0);m.append(el('div','sec','Awaiting client ('+st.aw.length+(awLate.length?', '+awLate.length+' already past due':'')+')'));
+    if(awLate.length)m.append(el('div','notice',awLate.length+' of these is past its due date. The client has not replied, but the filing is still late.'));const al=el('div','list');st.aw.slice().sort((a,b)=>awaitDays(b)-awaitDays(a)).forEach(j=>al.append(jobRow(j,()=>{S.openJob=j.id;render();},(j.client_reminders||0)+' reminders')));m.append(al);}
   const dk=Object.keys(doneJobs);
   m.append(el('div','sec','Steps completed ('+st.done+')'));const cl=el('div','list');
   if(!dk.length)cl.append(el('div','empty','No steps completed in this period.'));
@@ -512,6 +519,21 @@ function staffDetail(m,uid){
   if(!ents.length)el2.append(el('div','empty','No entries.'));
   ents.slice().sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:(a.created_at<b.created_at?1:-1)).slice(0,80).forEach(e=>{const j=S.jobs[e.job_id];const r=el('div','row static');const L=el('div');L.append(el('div','t',j?(j.client_name+' \u00B7 '+j.service):'Office / other'),el('div','m',fmt(e.date)+(e.note?' \u00B7 '+e.note:'')));r.append(L,el('div','r',hm(e.minutes)));el2.append(r);});
   m.append(el2);
+  if(S.isPartner&&s.active&&uid!==S.uid){
+    m.append(el('div','sec','Add a missed entry for '+first));
+    const f=el('div','form');
+    f.append(lab('Date'));const dte=el('input');dte.type='date';dte.id='pt_date';dte.value=today();dte.max=today();dte.min=addDays(today(),-60);f.append(dte);
+    f.append(lab('Job'));const js=el('select');js.id='pt_job';js.style.marginTop='4px';const o0=el('option',null,'Office / other');o0.value='';js.append(o0);
+    sortedJobs(j=>isOpen(j)).slice(0,400).forEach(j=>{const o=el('option',null,j.client_name+' \u00B7 '+j.service+(j.period?' \u00B7 '+j.period:''));o.value=j.id;js.append(o);});f.append(js);
+    f.append(lab('Minutes'));const mi=el('input');mi.id='pt_min';mi.type='number';mi.min='5';mi.step='5';mi.value='60';f.append(mi);
+    f.append(lab('Note'));const nt=el('input');nt.id='pt_note';nt.placeholder='Why this is being added';f.append(nt);
+    const ab=el('button','btn','Add to '+first+'\u2019s timesheet');ab.style.cssText='width:100%;margin-top:10px';
+    ab.onclick=async()=>{const mins=Number(mi.value);if(!(mins>0))return toast('Enter the minutes');ab.disabled=true;ab.textContent='Saving\u2026';
+      const {error}=await sb.from('time_entries').insert({user_id:uid,job_id:js.value||null,date:dte.value,minutes:mins,note:(nt.value||'').trim()});
+      if(error){toast(msg(error,'Could not add'));ab.disabled=false;ab.textContent='Add to '+first+'\u2019s timesheet';}else{toast('Added');refresh();}};
+    f.append(ab);f.append(el('div','note','For a day '+first+' missed. It is recorded in the activity log under your name.'));
+    m.append(f);
+  }
   m.append(el('div','sec','Role'));const sel=el('select');sel.id='sd_role';['Staff','Partner','Inactive'].forEach(o=>sel.append(el('option',null,o)));sel.value=s.active?s.role:'Inactive';
   sel.onchange=async()=>{const v=sel.value;const patch=v==='Inactive'?{active:false}:{active:true,role:v};const {error}=await sb.from('staff').update(patch).eq('id',uid);if(error)toast('Could not save');else{toast('Saved');refresh();}};m.append(sel);
 }
