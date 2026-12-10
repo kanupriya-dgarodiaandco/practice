@@ -574,28 +574,33 @@ function reportTab(m){
   m.append(el('p','sub','Every entry, person by person, the way the old iFirm report read.'));
   const chips=el('div','chips');
   const spans=[['Today',0,0],['Yesterday',-1,-1],['This week',null,null],['Last 7 days',-6,0],['This month',null,null]];
-  spans.forEach(([lab2,a2,b2])=>{const c=el('button','chip',lab2);c.onclick=()=>{
+  chips.style.flexWrap='wrap';chips.style.overflow='visible';
+  spans.forEach(([lab2,a2,b2])=>{const c=el('button','chip'+((S.rpSpan||'Today')===lab2?' on':''),lab2);c.onclick=()=>{S.rpSpan=lab2;
     if(lab2==='This week'){const dow=(new Date(td+'T00:00:00').getDay()+6)%7;S.rpFrom=addDays(td,-dow);S.rpTo=td;}
     else if(lab2==='This month'){S.rpFrom=td.slice(0,8)+'01';S.rpTo=td;}
     else {S.rpFrom=addDays(td,a2);S.rpTo=addDays(td,b2);}
     render();};chips.append(c);});
   m.append(chips);
   const rr=el('div','btnrow');
-  const f1=el('input');f1.type='date';f1.value=S.rpFrom;f1.max=td;f1.onchange=()=>{S.rpFrom=f1.value;render();};
-  const f2=el('input');f2.type='date';f2.value=S.rpTo;f2.max=td;f2.onchange=()=>{S.rpTo=f2.value;render();};
+  const f1=el('input');f1.type='date';f1.value=S.rpFrom;f1.max=td;f1.onchange=()=>{S.rpFrom=f1.value;S.rpSpan='-';render();};
+  const f2=el('input');f2.type='date';f2.value=S.rpTo;f2.max=td;f2.onchange=()=>{S.rpTo=f2.value;S.rpSpan='-';render();};
   rr.append(f1,f2);m.append(rr);
   const from=S.rpFrom,to=S.rpTo;
   const rows=S.time.filter(e=>e.date>=from&&e.date<=to&&(S.isPartner||e.user_id===S.uid));
   const byUser={};rows.forEach(e=>{(byUser[e.user_id]=byUser[e.user_id]||[]).push(e);});
+  if(S.isPartner)Object.keys(S.staff).forEach(u=>{const st=S.staff[u];if(st.active&&st.role!=='Partner'&&!byUser[u])byUser[u]=[];});
+  const silent=Object.keys(byUser).filter(u=>!byUser[u].length);
   const uids=Object.keys(byUser).sort((a2,b2)=>((S.staff[a2]||{}).name||'').localeCompare(((S.staff[b2]||{}).name||'')));
   const grand=rows.reduce((a2,e)=>a2+e.minutes,0);
   m.append(el('div','sub','From '+fmt(from)+' to '+fmt(to)+'  ·  '+rows.length+' entries  ·  '+dec(grand)+' hours'));
-  if(!rows.length){m.append(el('div','empty','Nothing logged in this period.'));return;}
+  if(silent.length){const w=el('div','notice',(from===to&&to===td?'Nothing logged yet today by ':'Nothing logged in this period by ')+silent.map(u=>(S.staff[u].name||'').split(' ')[0]).join(', ')+'.');w.style.marginTop='10px';m.append(w);}
+  if(!rows.length&&!silent.length){m.append(el('div','empty','Nothing logged in this period.'));return;}
   const wrap=el('div');wrap.id='rpt';
   uids.forEach(uid=>{
     const es=byUser[uid].sort((a2,b2)=>(a2.date+String(a2.from_min==null?9999:pad(Math.floor(a2.from_min/60))+pad(a2.from_min%60))).localeCompare(b2.date+String(b2.from_min==null?9999:pad(Math.floor(b2.from_min/60))+pad(b2.from_min%60))));
     const tot=es.reduce((a2,e)=>a2+e.minutes,0);
     const h=el('div','sec','User: '+((S.staff[uid]||{}).name||'—'));h.style.marginTop='18px';wrap.append(h);
+    if(!es.length){const n=el('div','m','Nothing logged.');n.style.cssText='color:var(--warn);padding:6px 0 2px';wrap.append(n);return;}
     const tbl=el('table','rpt');
     const thead=el('thead');const hr=el('tr');['Date','Job','Client','Activity','Time','Hours'].forEach(x=>hr.append(el('th',null,x)));thead.append(hr);tbl.append(thead);
     const tb=el('tbody');
@@ -617,6 +622,7 @@ function reportTab(m){
     tbl.append(tb);wrap.append(tbl);
   });
   m.append(wrap);
+  if(!rows.length){m.append(wrap);return;}
   const pr=el('button','btn ghost sm','Print or save as PDF');pr.style.marginTop='16px';pr.onclick=()=>window.print();m.append(pr);
 }
 
