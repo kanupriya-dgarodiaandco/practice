@@ -787,7 +787,7 @@ function tLive(t){return t.stage==='Eligible'||t.stage==='Pack built';}
 function tHours(t){return t.bid_end?(new Date(t.bid_end).getTime()-Date.now())/3600000:null;}
 function tSoon(t){const h=tHours(t);return tLive(t)&&h!=null&&h>0&&h<=168;}
 function tenderRow(t){const r=el('button','row');const L=el('div');L.style.minWidth='0';L.append(el('div','t',t.buyer));if(t.scope||t.bid_no)L.append(el('div','m',[t.bid_no,t.scope].filter(Boolean).join(' \u00B7 ')));
-  const pw=el('div');pw.style.marginTop='4px';pw.append(el('span','pill '+(t.stage==='Won'||t.stage==='Work order'?'ok':t.stage==='Submitted'?'gold':t.stage==='Lost'||t.stage==='Dropped'?'bad':''),t.stage));L.append(pw);
+  const pw=el('div');pw.style.marginTop='4px';pw.append(el('span','pill '+(t.stage==='Won'||t.stage==='Work order'?'ok':t.stage==='Submitted'?'gold':t.stage==='Lost'||t.stage==='Dropped'||t.stage==='Not eligible'?'bad':''),t.stage));L.append(pw);
   const R=el('div','r');const h=tHours(t);if(h!=null){if(h<=0){R.textContent=tLive(t)?'Bid closed':fmt(t.bid_end.slice(0,10));if(tLive(t))R.style.color='var(--bad)';}else{R.textContent='Closes '+fmtTs(t.bid_end);R.style.color=h<=48?'var(--bad)':h<=168?'var(--warn)':'';}}
   r.append(L,R);r.onclick=()=>{S.openTender=t.id;render();};return r;}
 function tendersTab(m){
@@ -807,7 +807,7 @@ function tenderDetail(m,t){
   if(t.action){m.append(el('div','sec','Next action'));m.append(el('div','notice',t.action));}
   if(t.folder)m.append(el('div','note','Folder: D:\\Tender 2026-27\\'+t.folder.replace('/','\\')));
   const upd=async(patch,msg)=>{patch.updated_at=new Date().toISOString();const {error}=await sb.from('tenders').update(patch).eq('id',t.id);if(error)toast('Could not save');else{toast(msg);refresh();}};
-  m.append(el('div','sec','Stage'));const sel=el('select');sel.id='td_stage';['Screened','Eligible','Pack built','Submitted','Won','Lost','Work order','Dropped'].forEach(o=>sel.append(el('option',null,o)));sel.value=t.stage;sel.onchange=()=>upd({stage:sel.value},'Stage: '+sel.value);m.append(sel);
+  m.append(el('div','sec','Stage'));const sel=el('select');sel.id='td_stage';['Screened','Eligible','Pack built','Submitted','Won','Lost','Work order','Not eligible','Dropped'].forEach(o=>sel.append(el('option',null,o)));sel.value=t.stage;sel.onchange=()=>upd({stage:sel.value},'Stage: '+sel.value);m.append(sel);
   m.append(el('div','sec','Closing date'));const de=el('input');de.type='datetime-local';de.id='td_end';if(t.bid_end){const d=new Date(t.bid_end);de.value=iso(d)+'T'+pad(d.getHours())+':'+pad(d.getMinutes());}de.onchange=()=>upd({bid_end:de.value?new Date(de.value).toISOString():null},'Closing date saved');m.append(de);
   m.append(el('div','sec','Notes'));const ta=el('textarea');ta.id='td_notes';ta.rows=3;ta.value=t.notes||'';m.append(ta);const sv=el('button','btn ghost sm','Save note');sv.style.marginTop='8px';sv.onclick=()=>upd({notes:ta.value},'Saved');m.append(sv);
 }
