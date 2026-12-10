@@ -89,6 +89,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .link{border:0;background:transparent;color:var(--navy);font:inherit;font-size:13px;cursor:pointer;padding:8px 0;text-decoration:underline}
 .signout{border:0;background:transparent;color:var(--mute);font:inherit;font-size:12px;cursor:pointer;padding:0;margin-left:8px}
 
+.rpt{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+.rpt th{text-align:left;font-weight:600;color:var(--mute);border-bottom:1px solid var(--line);padding:6px 8px 6px 0;font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+.rpt td{padding:7px 8px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.rpt .t{font-weight:500}.rpt .m{color:var(--mute);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
+.rpt tr.tot td{font-weight:600;border-bottom:0;border-top:1px solid var(--navy)}
+@media print{.nav,.back,.chips,.btnrow,button{display:none!important}body{background:#fff}#main{padding:0}.rpt{font-size:11px}}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
 </head>
@@ -114,6 +120,12 @@ const addDays=(s,n)=>{const d=new Date(s+'T00:00:00');d.setDate(d.getDate()+n);r
 const fmt=s=>{if(!s)return'';const d=new Date(s+'T00:00:00');return d.toLocaleDateString('en-IN',{day:'numeric',month:'short'});};
 const hm=m=>Math.floor(m/60)+':'+pad(m%60);
 const hrs=m=>(m/60).toFixed(2);
+const dec=m=>(m/60).toFixed(2);
+const m2t=v=>{if(v==null)return '';const h=Math.floor(v/60),mi=v%60,ap=h<12?'AM':'PM',hh=((h+11)%12)+1;return (hh<10?'0':'')+hh+':'+pad(mi)+' '+ap;};
+const m2in=v=>v==null?'':pad(Math.floor(v/60))+':'+pad(v%60);
+const in2m=t=>{if(!t)return null;const p=String(t).split(':');if(p.length<2)return null;const v=Number(p[0])*60+Number(p[1]);return isNaN(v)?null:v;};
+const nowMin=()=>{const d=new Date();return Math.round((d.getHours()*60+d.getMinutes())/5)*5;};
+const lastEnd=(uid,date)=>{const e=S.time.filter(x=>x.user_id===uid&&x.date===date&&x.to_min!=null);return e.length?Math.max.apply(null,e.map(x=>x.to_min)):null;};
 const FLOW=["Not started","Awaiting documents","In progress","Ready for review","Under review","Filed / Completed","Closed"];
 const OPEN=s=>s!=="Filed / Completed"&&s!=="Closed";
 const SERVICES=["GSTR-1","GSTR-3B","GSTR-7","TDS return","Government audit / accounts","Concurrent audit","ITR","Tax audit","Internal audit","VAT return (CITCO)","Notice / reply","Tender pack","Other"];
@@ -121,7 +133,7 @@ const OFFICES=["Kolkata","Port Blair","Chandigarh"];
 const tone=s=>s==="Filed / Completed"||s==="Closed"?"ok":s==="Ready for review"||s==="Under review"?"gold":s==="Awaiting documents"?"warn":"";
 const daysTo=d=>Math.round((new Date(d+'T00:00:00')-new Date(today()+'T00:00:00'))/86400000);
 
-const S={uid:null,me:null,staff:{},clients:{},jobs:{},time:[],isPartner:false,tab:'Today',openJob:null,openClient:null,openBill:null,openTender:null,openStaff:null,sel:null,dur:0,note:'',sheets:{},filter:'Open',period:'This week',tf:null,steps:{},defs:{},bills:[],tenders:[],fees:{},email:null,ready:false,channel:null};
+const S={uid:null,me:null,staff:{},clients:{},jobs:{},time:[],isPartner:false,tab:'Today',openJob:null,openClient:null,openBill:null,openTender:null,openStaff:null,openDay:null,jq:'',cq:'',sel:null,dur:0,note:'',act:'Office work',fromMin:null,toMin:null,rpFrom:null,rpTo:null,sheets:{},filter:'Open',period:'This week',tf:null,steps:{},defs:{},bills:[],tenders:[],fees:{},email:null,ready:false,channel:null};
 
 // ---------- data ----------
 async function loadAll(){
@@ -178,10 +190,18 @@ function jobsTab(m){
   for(const f of filters){const c=el('button','chip'+(S.filter===f?' on':''),f);c.onclick=()=>{S.filter=f;render();};chips.append(c);}
   m.append(chips);
   if(canCreate()){const b=el('button','btn ghost sm','+ New job');b.onclick=()=>newJobForm(m);m.append(b);}
-  const l=el('div','list');l.style.marginTop='10px';
   const list=sortedJobs(j=>(S.isPartner||isMine(j,S.uid))&&matchFilter(j));
+  const sq=el('input');sq.id='j_search';sq.setAttribute('autocomplete','off');sq.placeholder='Search '+list.length+' jobs by client, service or person';sq.value=S.jq||'';sq.style.marginTop='10px';m.append(sq);
+  const cnt=el('div','m');cnt.style.margin='6px 0 0';
+  const l=el('div','list');l.style.marginTop='10px';
   if(!list.length)l.append(el('div','empty','No jobs match.'));
-  list.forEach(j=>l.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(l);
+  const rows=list.map(j=>{const r=jobRow(j,()=>{S.openJob=j.id;render();});r.__k=((j.client_name||'')+' '+(j.service||'')+' '+(j.period||'')+' '+(j.status||'')+' '+ownersOf(j,defsOf(j)).join(' ')+' '+(j.assignees||[]).map(u=>(S.staff[u]&&S.staff[u].name)||'').join(' ')).toLowerCase();l.append(r);return r;});
+  const applyFilter=()=>{const q=(sq.value||'').trim().toLowerCase();let shown=0;
+    rows.forEach(r=>{const ok=!q||r.__k.indexOf(q)>=0;r.hidden=!ok;if(ok)shown++;});
+    cnt.textContent=q?(shown?shown+' of '+list.length+' shown':'No job matches \u201C'+sq.value.trim()+'\u201D'):'';};
+  sq.oninput=()=>{S.jq=sq.value;applyFilter();};
+  m.append(cnt,l);applyFilter();
+  if(S.jq){setTimeout(()=>{const e=$('#j_search');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}},0);}
 }
 function matchFilter(j){const f=S.filter;if(f==='Removed')return !!j.cancelled;if(j.cancelled)return false;if(f==='All')return true;if(f==='Open')return isOpen(j);if(f==='Overdue')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)<0;if(f==='Due in 7 days')return isOpen(j)&&filingPending(j)&&j.due&&daysTo(j.due)>=0&&daysTo(j.due)<=7;if(f==='Unassigned')return isOpen(j)&&unassigned(j);if(f==='Closed')return !isOpen(j);if(f==='Awaiting client')return isOpen(j)&&!!j.awaiting_client;if(f.indexOf('Step ')===0)return isOpen(j)&&isChain(j)&&lastStep(j)+1===Number(f.slice(5,6));return j.status===f;}
 function newJobForm(m,presetClient){
@@ -253,19 +273,55 @@ function timeTab(m){
     l0.append(oth);m.append(l0,note0);applyFilter();
     if(S.tq){setTimeout(()=>{const e=$('#t_search');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}},0);}
   }
-  m.append(el('div','sec','2. Tap how long'));
+  if(S.sel==='_other'){
+    m.append(el('div','sec','2. What kind of work'));
+    const asel=el('select');asel.id='t_act';
+    ['Office work','Lunch','Travel','Meeting','Training','Reading / updating','Other'].forEach(x=>{const o=el('option',null,x);if(S.act===x)o.selected=true;asel.append(o);});
+    asel.onchange=()=>{S.act=asel.value;};
+    m.append(asel);
+  }
+  m.append(el('div','sec',(S.sel==='_other'?'3':'2')+'. From and to'));
+  const le=lastEnd(S.uid,td);
+  if(S.fromMin==null)S.fromMin=(le!=null?le:570);
+  if(S.toMin==null||S.toMin<=S.fromMin)S.toMin=Math.max(S.fromMin+15,nowMin());
+  const tr=el('div','btnrow');
+  const fi=el('input');fi.type='time';fi.id='t_from';fi.step='300';fi.value=m2in(S.fromMin);
+  const ti=el('input');ti.type='time';ti.id='t_to';ti.step='300';ti.value=m2in(S.toMin);
+  const dur=el('div','m');dur.style.cssText='margin:6px 0 0';
+  const refreshDur=()=>{const a=in2m(fi.value),b=in2m(ti.value);
+    if(a==null||b==null){dur.textContent='';return;}
+    if(b<=a){dur.textContent='The finish time must be after the start time.';dur.style.color='var(--bad)';}
+    else{dur.textContent=hm(b-a)+'  ('+dec(b-a)+' hours)'+(le!=null&&a>le?('  · '+hm(a-le)+' not accounted for since '+m2t(le)):'');dur.style.color='';}
+    S.fromMin=a;S.toMin=b;upd();};
+  fi.oninput=refreshDur;ti.oninput=refreshDur;
+  tr.append(fi,ti);m.append(tr,dur);
   const row=el('div','chips');
-  [15,30,45,60,90,120,180,240,300,360].forEach(mm=>{const b=el('button','chip'+(S.dur===mm?' on':''),hm(mm));b.onclick=()=>{S.dur=(S.dur===mm?0:mm);render();};row.append(b);});
+  [15,30,45,60,90,120,180,240].forEach(mm=>{const b=el('button','chip',hm(mm));b.onclick=()=>{const a=in2m(fi.value);if(a==null)return;ti.value=m2in(Math.min(1439,a+mm));refreshDur();};row.append(b);});
   m.append(row);
-  const note=el('input');note.id='t_note';note.placeholder='Note (optional)';note.style.marginTop='8px';note.value=S.note||'';note.oninput=()=>{S.note=note.value;};m.append(note);
-  m.append(el('div','sec','3. Check, then add'));
+  m.append(el('div','sec',(S.sel==='_other'?'4':'3')+'. What you did'));
+  const note=el('textarea');note.id='t_note';note.rows=2;note.placeholder='What you actually did, in a line';note.value=S.note||'';note.oninput=()=>{S.note=note.value;upd();};m.append(note);
+  m.append(el('div','sec',(S.sel==='_other'?'5':'4')+'. Check, then add'));
   const sj=(S.sel&&S.sel!=='_other')?S.jobs[S.sel]:null;
-  const what=S.sel==='_other'?'Office / other':(sj?sj.client_name+' \u00B7 '+sj.service:'');
-  const nte=(S.note||'').trim();
-  m.append(el('div','notice', !S.sel?'Pick the job in step 1.' : (!S.dur?'Tap how long in step 2.' : 'Add '+hm(S.dur)+' to '+what+' for today'+(nte?', note: '+nte:'')+'?')));
-  const add=el('button','btn','Add to timesheet');add.style.width='100%';add.disabled=!(S.sel&&S.dur);
-  add.onclick=async()=>{add.disabled=true;add.textContent='Saving\u2026';const ok=await addTime(S.sel,S.dur,($('#t_note')?$('#t_note').value:(S.note||'')).trim());if(ok){S.dur=0;S.note='';render();}else{add.disabled=false;add.textContent='Add to timesheet';}};
+  const summary=el('div','notice');
+  const add=el('button','btn','Add to timesheet');add.style.width='100%';
+  function upd(){
+    const a=in2m(fi.value),b=in2m(ti.value);
+    const ok=!!S.sel&&a!=null&&b!=null&&b>a;
+    const what=S.sel==='_other'?('Office / other · '+(($('#t_act')&&$('#t_act').value)||S.act)):(sj?sj.client_name+' · '+sj.service:'');
+    summary.textContent=!S.sel?'Pick the job in step 1.':(!ok?'Set the start and finish times.':
+      m2t(a)+' to '+m2t(b)+'  ·  '+hm(b-a)+'  ·  '+what+((note.value||'').trim()?'  ·  '+note.value.trim():''));
+    add.disabled=!ok;
+  }
+  m.append(summary);
+  add.onclick=async()=>{
+    const a=in2m(fi.value),b=in2m(ti.value);
+    add.disabled=true;add.textContent='Saving…';
+    const ok=await addTime(S.sel,b-a,(note.value||'').trim(),a,b,($('#t_act')&&$('#t_act').value)||S.act);
+    if(ok){S.note='';S.fromMin=b;S.toMin=null;S.sel=null;render();}
+    else{add.disabled=false;add.textContent='Add to timesheet';}
+  };
   m.append(add);
+  upd();
   m.append(el('div','sec','Submit the day'));
   const sh=S.sheets[S.uid+'|'+td];
   if(sh&&sh.minutes===t){m.append(el('div','notice','Submitted at '+fmtTs(sh.submitted_at)+' with '+hm(t)+'. If you log more time, submit again.'));}
@@ -282,10 +338,13 @@ function timeTab(m){
   ents.forEach(e=>{const r=el('div','row static');const L=el('div');const j=S.jobs[e.job_id];L.append(el('div','t',j?(j.client_name+' · '+j.service):'Office / other'),el('div','m',e.note||''));const R=el('div','r');R.append(document.createTextNode(hm(e.minutes)+' '));const x=el('button','btn ghost sm','Remove');x.onclick=async()=>{const {error}=await sb.from('time_entries').delete().eq('id',e.id);if(error)toast('Could not remove');else{toast('Removed');refresh();}};R.append(x);r.append(L,R);l.append(r);});
   m.append(l);
 }
-async function addTime(jobId,minutes,note){
-  const {error}=await sb.from('time_entries').insert({user_id:S.uid,job_id:jobId==='_other'?null:jobId,date:today(),minutes,note:note||''});
+async function addTime(jobId,minutes,note,fromMin,toMin,activity){
+  const row={user_id:S.uid,job_id:jobId==='_other'?null:jobId,date:today(),minutes:minutes,note:note||'',billable:jobId!=='_other'};
+  if(fromMin!=null&&toMin!=null){row.from_min=fromMin;row.to_min=toMin;row.minutes=toMin-fromMin;}
+  if(jobId==='_other')row.activity=activity||'Office work';
+  const {error}=await sb.from('time_entries').insert(row);
   if(error){toast(msg(error,'Could not save'));return false;}
-  toast('Added '+hm(minutes));refresh();return true;
+  toast('Added '+hm(row.minutes));refresh();return true;
 }
 
 // ---------- Team / Clients ----------
@@ -293,7 +352,10 @@ function clientsTab(m){
   m.append(el('h1',null,'Clients'));const cl=Object.values(S.clients).sort((a,b)=>a.name.localeCompare(b.name));m.append(el('p','sub',cl.length+' clients'));
   const f=el('div','form');f.append(lab('Add a client'));const n=el('input');n.id='c_name';n.placeholder='Client name';f.append(n);const o=el('select');o.id='c_office';OFFICES.forEach(x=>o.append(el('option',null,x)));o.style.marginTop='8px';f.append(o);
   const b=el('button','btn sm','Add');b.style.marginTop='8px';b.onclick=async()=>{if(!n.value.trim())return;const id='C'+String(cl.length+1).padStart(3,'0')+'-'+Math.random().toString(36).slice(2,5);const {error}=await sb.from('clients').insert({id,name:n.value.trim(),office:o.value,type:'Private',active:true});if(error)toast('Could not add');else{n.value='';toast('Client added');refresh();}};f.append(b);m.append(f);
-  const l=el('div','list');l.style.marginTop='10px';cl.forEach(c=>{const r=el('button','row');const L=el('div');L.append(el('div','t',c.name),el('div','m',(c.type||'')+' · '+(c.office||'')));const R=el('div','r',Object.values(S.jobs).filter(j=>j.client_id===c.id&&isOpen(j)).length+' open');r.append(L,R);r.onclick=()=>{S.openClient=c.id;render();};l.append(r);});m.append(l);
+  const csq=el('input');csq.id='c_search';csq.setAttribute('autocomplete','off');csq.placeholder='Search '+cl.length+' clients';csq.value=S.cq||'';csq.style.marginTop='10px';m.append(csq);
+  const ccnt=el('div','m');ccnt.style.margin='6px 0 0';m.append(ccnt);
+  const crows=[];
+  const l=el('div','list');l.style.marginTop='10px';cl.forEach(c=>{const r=el('button','row');const L=el('div');L.append(el('div','t',c.name),el('div','m',(c.type||'')+' \u00B7 '+(c.office||'')));const R=el('div','r',Object.values(S.jobs).filter(j=>j.client_id===c.id&&isOpen(j)).length+' open');r.append(L,R);r.onclick=()=>{S.openClient=c.id;render();};crows.push([r,((c.name||'')+' '+(c.type||'')+' '+(c.office||'')+' '+(c.gstin||'')).toLowerCase()]);l.append(r);});const capply=()=>{const q=(csq.value||'').trim().toLowerCase();let n=0;crows.forEach(([r,k])=>{const ok=!q||k.indexOf(q)>=0;r.hidden=!ok;if(ok)n++;});ccnt.textContent=q?(n?n+' of '+cl.length+' shown':'No client matches \u201C'+csq.value.trim()+'\u201D'):'';};csq.oninput=()=>{S.cq=csq.value;capply();};m.append(l);capply();if(S.cq){setTimeout(()=>{const e=$('#c_search');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}},0);}
 }
 function clientDetail(m,c){
   const back=el('button','back','‹ Clients');back.onclick=()=>{S.openClient=null;render();};m.append(back);
@@ -310,7 +372,7 @@ function nav(){
   const n=$('#nav');n.hidden=false;n.textContent='';
   const tabs=S.isPartner?['Today','Jobs','Team','Bills','More']:['Today','Jobs','Time','Bills'];
   const ic={Today:'M4 5h16v14H4zM4 9h16',Jobs:'M5 6h14M5 12h14M5 18h9',Time:'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 4v4l3 2',Team:'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a5 5 0 0 1 10 0m0 0a5 5 0 0 1 8 0',Bills:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',More:'M5 12h.01M12 12h.01M19 12h.01'};
-  const cur=S.openStaff?'Team':S.openBill?'Bills':(S.isPartner&&['Tenders','Clients','Time','Recurring'].indexOf(S.tab)>=0)||S.openTender?'More':S.tab;
+  const cur=S.openStaff?'Team':S.openBill?'Bills':(S.isPartner&&['Tenders','Clients','Time','Recurring','Timesheet'].indexOf(S.tab)>=0)||S.openTender?'More':S.tab;
   for(const t of tabs){const b=el('button',cur===t?'on':'');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="'+ic[t]+'"/></svg>';b.append(document.createTextNode(t));b.onclick=()=>{clearOpen();S.tab=t;render();window.scrollTo(0,0);};n.append(b);}
 }
 function render(){
@@ -320,6 +382,8 @@ function render(){
   if(S.openClient&&S.clients[S.openClient])return clientDetail(m,S.clients[S.openClient]);
   if(S.openBill){const b=S.bills.find(x=>x.id===S.openBill);if(b)return billDetail(m,b);}
   if(S.openTender){const t=S.tenders.find(x=>x.id===S.openTender);if(t)return tenderDetail(m,t);}
+  if(S.openDay&&S.isPartner)return dayDetail(m,S.openDay.uid,S.openDay.date);
+  if(S.tab==='Timesheet')return reportTab(m);
   if(S.openStaff&&S.staff[S.openStaff]&&S.isPartner)return staffDetail(m,S.openStaff);
   const map={Today:S.isPartner?partnerToday:staffToday,Jobs:jobsTab,Time:timeTab,Team:teamTab,Clients:clientsTab,Bills:billsTab,More:moreTab,Tenders:tendersTab,Recurring:recurringTab};
   (map[S.tab]||map.Today)(m);
@@ -361,7 +425,7 @@ function staffIdByFirst(f){return Object.keys(S.staff).find(u=>firstOf(u)===f)||
 function canCreate(){return S.isPartner||['prakash','anand'].indexOf(firstOf(S.uid))>=0;}
 function canDelete(){return ['devashish@dgarodiaandco.com','kanupriya@dgarodiaandco.com'].indexOf(String(S.email||'').toLowerCase())>=0;}
 function msg(error,fallback){const t=error&&error.message||'';return t&&t.length<90&&!/violates|policy|JWT|schema/i.test(t)?t:fallback;}
-function clearOpen(){S.openJob=null;S.openClient=null;S.openBill=null;S.openTender=null;S.openStaff=null;}
+function clearOpen(){S.openJob=null;S.openClient=null;S.openBill=null;S.openTender=null;S.openStaff=null;S.openDay=null;}
 function field(f,label,id,type,val,ph){f.append(lab(label));const i=el('input');i.id=id;if(type)i.type=type;if(val!=null)i.value=val;if(ph)i.placeholder=ph;f.append(i);return i;}
 function check(f,label,id){const l=el('label','chk');l.style.marginTop='10px';const c=el('input');c.type='checkbox';c.id=id;l.append(c,document.createTextNode(' '+label));f.append(l);return c;}
 function stepPill(j){if(!isChain(j))return [j.status,tone(j.status)];const d=nextDef(j);if(!d||!isOpen(j))return ['Closed','ok'];if(j.awaiting_client)return ['Awaiting client \u00B7 '+awaitDays(j)+' d \u00B7 step '+d.step,'warn'];return [d.step+'/6 '+d.label+' \u00B7 '+ownerLabel(j,d),d.step>=5?'gold':d.step>=4?'warn':''];}
@@ -503,6 +567,118 @@ function teamTab(m){
   m.append(l);
   m.append(el('div','note','Expected hours count Monday to Saturday at 8 hours a day. Time older than 45 days is not loaded here.'));
 }
+function reportTab(m){
+  m.append(el('h1',null,'Timesheet'));
+  const td=today();
+  if(!S.rpFrom){S.rpFrom=td;S.rpTo=td;}
+  m.append(el('p','sub','Every entry, person by person, the way the old iFirm report read.'));
+  const chips=el('div','chips');
+  const spans=[['Today',0,0],['Yesterday',-1,-1],['This week',null,null],['Last 7 days',-6,0],['This month',null,null]];
+  spans.forEach(([lab2,a2,b2])=>{const c=el('button','chip',lab2);c.onclick=()=>{
+    if(lab2==='This week'){const dow=(new Date(td+'T00:00:00').getDay()+6)%7;S.rpFrom=addDays(td,-dow);S.rpTo=td;}
+    else if(lab2==='This month'){S.rpFrom=td.slice(0,8)+'01';S.rpTo=td;}
+    else {S.rpFrom=addDays(td,a2);S.rpTo=addDays(td,b2);}
+    render();};chips.append(c);});
+  m.append(chips);
+  const rr=el('div','btnrow');
+  const f1=el('input');f1.type='date';f1.value=S.rpFrom;f1.max=td;f1.onchange=()=>{S.rpFrom=f1.value;render();};
+  const f2=el('input');f2.type='date';f2.value=S.rpTo;f2.max=td;f2.onchange=()=>{S.rpTo=f2.value;render();};
+  rr.append(f1,f2);m.append(rr);
+  const from=S.rpFrom,to=S.rpTo;
+  const rows=S.time.filter(e=>e.date>=from&&e.date<=to&&(S.isPartner||e.user_id===S.uid));
+  const byUser={};rows.forEach(e=>{(byUser[e.user_id]=byUser[e.user_id]||[]).push(e);});
+  const uids=Object.keys(byUser).sort((a2,b2)=>((S.staff[a2]||{}).name||'').localeCompare(((S.staff[b2]||{}).name||'')));
+  const grand=rows.reduce((a2,e)=>a2+e.minutes,0);
+  m.append(el('div','sub','From '+fmt(from)+' to '+fmt(to)+'  ·  '+rows.length+' entries  ·  '+dec(grand)+' hours'));
+  if(!rows.length){m.append(el('div','empty','Nothing logged in this period.'));return;}
+  const wrap=el('div');wrap.id='rpt';
+  uids.forEach(uid=>{
+    const es=byUser[uid].sort((a2,b2)=>(a2.date+String(a2.from_min==null?9999:pad(Math.floor(a2.from_min/60))+pad(a2.from_min%60))).localeCompare(b2.date+String(b2.from_min==null?9999:pad(Math.floor(b2.from_min/60))+pad(b2.from_min%60))));
+    const tot=es.reduce((a2,e)=>a2+e.minutes,0);
+    const h=el('div','sec','User: '+((S.staff[uid]||{}).name||'—'));h.style.marginTop='18px';wrap.append(h);
+    const tbl=el('table','rpt');
+    const thead=el('thead');const hr=el('tr');['Date','Job','Client','Activity','Time','Hours'].forEach(x=>hr.append(el('th',null,x)));thead.append(hr);tbl.append(thead);
+    const tb=el('tbody');
+    es.forEach(e=>{
+      const j=e.job_id?S.jobs[e.job_id]:null;
+      const tr=el('tr');
+      tr.append(el('td',null,fmt(e.date)));
+      const jc=el('td');jc.append(el('div','t',j?(j.service||''):(e.activity||'Office work')));
+      if(e.note)jc.append(el('div','m',e.note));
+      tr.append(jc);
+      tr.append(el('td',null,j?(j.client_name+(j.period?' · '+j.period:'')):'—'));
+      tr.append(el('td',null,e.billable===false||!j?'Non-billable':'Billable'));
+      tr.append(el('td',null,e.from_min!=null&&e.to_min!=null?(m2t(e.from_min)+' to '+m2t(e.to_min)):hm(e.minutes)));
+      const hc=el('td',null,dec(e.minutes));hc.style.textAlign='right';tr.append(hc);
+      tb.append(tr);
+    });
+    const tr=el('tr','tot');tr.append(el('td',null,''),el('td',null,'Total'),el('td',null,''),el('td',null,''),el('td',null,''));
+    const tc=el('td',null,dec(tot));tc.style.textAlign='right';tr.append(tc);tb.append(tr);
+    tbl.append(tb);wrap.append(tbl);
+  });
+  m.append(wrap);
+  const pr=el('button','btn ghost sm','Print or save as PDF');pr.style.marginTop='16px';pr.onclick=()=>window.print();m.append(pr);
+}
+
+function dayDetail(m,uid,date){
+  const s=S.staff[uid];const first=(s.name||'').split(' ')[0];
+  const back=el('button','back','\u2039 '+s.name);back.onclick=()=>{S.openDay=null;S.openStaff=uid;render();};m.append(back);
+  const d=new Date(date+'T00:00:00');
+  m.append(el('h1',null,d.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'})));
+  const ents=S.time.filter(e=>e.user_id===uid&&e.date===date).sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
+  const tot=ents.reduce((a,e)=>a+e.minutes,0);
+  const sheet=S.sheets[uid+'|'+date];
+  m.append(el('p','sub',hm(tot)+' logged by '+first+' \u00B7 '+ents.length+' entr'+(ents.length===1?'y':'ies')));
+  if(sheet&&sheet.minutes===tot)m.append(el('div','notice','Submitted at '+fmtTs(sheet.submitted_at)+'.'));
+  else if(sheet){const n=el('div','notice','Submitted at '+fmtTs(sheet.submitted_at)+' with '+hm(sheet.minutes)+', but the day now shows '+hm(tot)+'. It was changed after submitting.');n.style.color='var(--bad)';m.append(n);}
+  else if(tot){const n=el('div','notice','Not submitted.');n.style.color='var(--warn)';m.append(n);}
+  m.append(el('div','sec','Entries'));
+  const l=el('div','list');
+  if(!ents.length)l.append(el('div','empty','Nothing logged on this day.'));
+  ents.forEach(e=>{
+    const j=e.job_id?S.jobs[e.job_id]:null;
+    const r=el('div','row static');const L=el('div');L.style.flex='1';L.style.minWidth='0';
+    L.append(el('div','t',j?j.client_name:'Office / other'));
+    const sub=[j?(j.service+(j.period?' \u00B7 '+j.period:'')):('Non-billable \u00B7 '+(e.activity||'Office work'))];
+    if(e.from_min!=null&&e.to_min!=null)sub.unshift(m2t(e.from_min)+' to '+m2t(e.to_min));
+    if(e.note)sub.push(e.note);
+    if(e.created_at)sub.push('entered '+fmtTs(e.created_at).split(', ').pop());
+    L.append(el('div','m',sub.join(' \u00B7 ')));
+    const R=el('div','r',hm(e.minutes)+'  \u00B7  '+dec(e.minutes));R.style.flex='0 0 auto';
+    r.append(L,R);
+    const x=el('button','btn ghost sm','Remove');x.style.cssText='flex:0 0 auto;margin-left:8px;color:var(--bad)';
+    let armed=false;
+    x.onclick=async(ev)=>{ev.stopPropagation();if(!armed){armed=true;x.textContent='Tap again';return;}
+      x.disabled=true;const {error}=await sb.from('time_entries').delete().eq('id',e.id);
+      if(error){toast(msg(error,'Could not remove'));x.disabled=false;armed=false;x.textContent='Remove';}else{toast('Entry removed');refresh();}};
+    r.append(x);
+    if(j){const o=el('button','btn ghost sm','Job');o.style.cssText='flex:0 0 auto;margin-left:6px';o.onclick=()=>{S.openDay=null;S.openStaff=null;S.openJob=j.id;S.tab='Jobs';render();};r.append(o);}
+    l.append(r);
+  });
+  m.append(l);
+  m.append(el('div','sec','Add an entry for '+first+' on this day'));
+  const f=el('div','form');
+  const js=el('select');js.id='dd_job';const o0=el('option',null,'Office / other');o0.value='';js.append(o0);
+  sortedJobs(j=>isOpen(j)).slice(0,400).forEach(j=>{const o=el('option',null,j.client_name+' \u00B7 '+j.service+(j.period?' \u00B7 '+j.period:''));o.value=j.id;js.append(o);});
+  f.append(lab('Job'));f.append(js);
+  f.append(lab('From and to (optional)'));const dtr=el('div','btnrow');
+  const df=el('input');df.type='time';df.step='300';df.id='dd_from';const dt=el('input');dt.type='time';dt.step='300';dt.id='dd_to';
+  dtr.append(df,dt);f.append(dtr);
+  const mi=field(f,'Minutes (used if no times given)','dd_min','number','60');
+  const nt=field(f,'Note','dd_note','text','','Why this is being added');
+  const ab=el('button','btn','Add');ab.style.cssText='width:100%;margin-top:10px';
+  ab.onclick=async()=>{const mins=Number(mi.value);if(!(mins>0))return toast('Enter the minutes');ab.disabled=true;ab.textContent='Saving\u2026';
+    const fa=in2m(df.value),tb2=in2m(dt.value);
+    const row={user_id:uid,job_id:js.value||null,date:date,minutes:mins,note:(nt.value||'').trim(),billable:!!js.value};
+    if(fa!=null&&tb2!=null&&tb2>fa){row.from_min=fa;row.to_min=tb2;row.minutes=tb2-fa;}
+    if(!js.value)row.activity='Office work';
+    const {error}=await sb.from('time_entries').insert(row);
+    if(error){toast(msg(error,'Could not add'));ab.disabled=false;ab.textContent='Add';}else{toast('Added');refresh();}};
+  f.append(ab);
+  f.append(el('div','note','Any change here is recorded in the activity log under your name.'));
+  m.append(f);
+}
+
 function staffDetail(m,uid){
   const s=S.staff[uid];const back=el('button','back','\u2039 Team');back.onclick=()=>{S.openStaff=null;S.tab='Team';render();};m.append(back);
   m.append(el('h1',null,s.name));m.append(el('p','sub',s.role+' \u00B7 '+(s.office||'')));
@@ -519,7 +695,9 @@ function staffDetail(m,uid){
     if(dsh&&dsh.minutes===mm){sm.textContent='submitted';}
     else if(dsh){sm.textContent='changed after submit';sm.style.color='var(--bad)';}
     else if(mm&&x<today()){sm.textContent='not submitted';sm.style.color='var(--warn)';}
-    r.append(a,hbar(mm/480,lo&&x<today()),sm,v);dl.append(r);}
+    r.append(a,hbar(mm/480,lo&&x<today()),sm,v);
+    const day=x;r.className='row';r.style.cursor='pointer';r.onclick=()=>{S.openDay={uid:uid,date:day};render();};
+    dl.append(r);}
   m.append(dl);
   m.append(el('div','sec','Where the time went'));const wl=el('div','list');const by={};
   ents.forEach(e=>{const k=e.job_id||'_other';by[k]=(by[k]||0)+e.minutes;});
@@ -636,7 +814,7 @@ function tenderDetail(m,t){
 function moreTab(m){
   m.append(el('h1',null,'More'));const l=el('div','list');
   const soon=S.tenders.filter(tSoon).length;
-  for(const [t,sub,go] of [['Tenders',soon+' closing within 7 days \u00B7 '+S.tenders.length+' in all','Tenders'],['Clients',Object.keys(S.clients).length+' clients','Clients'],['Recurring jobs',(S.recurring||[]).filter(r=>r.active).length+' created automatically on the 1st','Recurring'],['My time','Log your own hours','Time']]){const r=el('button','row');const L=el('div');L.append(el('div','t',t),el('div','m',sub));r.append(L);r.onclick=()=>{S.tab=go;render();};l.append(r);}
+  for(const [t,sub,go] of [['Tenders',soon+' closing within 7 days \u00B7 '+S.tenders.length+' in all','Tenders'],['Clients',Object.keys(S.clients).length+' clients','Clients'],['Recurring jobs',(S.recurring||[]).filter(r=>r.active).length+' created automatically on the 1st','Recurring'],['Timesheet report','Every entry, person by person, printable','Timesheet'],['My time','Log your own hours','Time']]){const r=el('button','row');const L=el('div');L.append(el('div','t',t),el('div','m',sub));r.append(L);r.onclick=()=>{S.tab=go;render();};l.append(r);}
   m.append(l);
   m.append(el('div','note','GST, TDS and concurrent-audit jobs are created automatically at 6:00 am on the 1st of each month for every regular client. Quarterly jobs (TDS, QRMP GST, CITCO VAT) are created on 1 Jan, 1 Apr, 1 Jul and 1 Oct.'));
 }
