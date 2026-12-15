@@ -94,6 +94,20 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .rpt td{padding:7px 8px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}
 .rpt .t{font-weight:500}.rpt .m{color:var(--mute);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
 .rpt tr.tot td{font-weight:600;border-bottom:0;border-top:1px solid var(--navy)}
+@media (max-width:640px){
+.rpt thead{display:none}
+.rpt,.rpt tbody{display:block}
+.rpt tr{display:grid;grid-template-columns:1fr auto;grid-template-areas:"time hours" "client client" "job job" "act act";gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.rpt td{display:block;border:0;padding:0}
+.rpt td:nth-child(1){display:none}
+.rpt td:nth-child(5){grid-area:time;font-weight:600}
+.rpt td:nth-child(6){grid-area:hours;font-weight:600}
+.rpt td:nth-child(3){grid-area:client}
+.rpt td:nth-child(2){grid-area:job}
+.rpt td:nth-child(4){grid-area:act;color:var(--mute);font-size:12px}
+.rpt tr.tot{grid-template-areas:"job hours";border-top:1px solid var(--navy);border-bottom:0}
+.rpt tr.tot td:nth-child(3),.rpt tr.tot td:nth-child(4),.rpt tr.tot td:nth-child(5){display:none}
+}
 @media print{.nav,.back,.chips,.btnrow,button{display:none!important}body{background:#fff}#main{padding:0}.rpt{font-size:11px}}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
@@ -128,6 +142,9 @@ const nowMin=()=>{const d=new Date();return Math.round((d.getHours()*60+d.getMin
 const lastEnd=(uid,date)=>{const e=S.time.filter(x=>x.user_id===uid&&x.date===date&&x.to_min!=null);return e.length?Math.max.apply(null,e.map(x=>x.to_min)):null;};
 const FLOW=["Not started","Awaiting documents","In progress","Ready for review","Under review","Filed / Completed","Closed"];
 const OPEN=s=>s!=="Filed / Completed"&&s!=="Closed";
+const APP_V=17;
+async function checkVersion(){try{const t=await fetch('./index.html?v='+Date.now(),{cache:'no-store'}).then(r=>r.text());const m=t.match(/const APP_V=(\d+);/);if(m&&Number(m[1])>APP_V){location.replace(location.pathname+'?v='+m[1]);}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkVersion();});setInterval(checkVersion,20*60*1000);
 const SERVICES=["GSTR-1","GSTR-3B","GSTR-7","GSTR-9 / 9C","PMT-06","GSTR-2B reconciliation","GST refund","GST registration / amendment","LUT filing","GST audit","VAT return (CITCO)","TDS return","TDS challan","TDS correction statement","Form 16 / 16A","TCS return","ITR","Advance tax calculation","Form 15CA / 15CB","Tax audit","Form 10B / 10BB","Income-tax appeal","Assessment / scrutiny","Notice / reply","Statutory audit","Government audit / accounts","Concurrent audit","Internal audit","Stock audit","Bank audit","Accounts finalisation","Book-keeping / Tally entry","Utilisation certificate","Certificate (net worth / turnover / other)","ROC","ROC - MGT-7","ROC - AOC-4","DIR-3 KYC","Company / LLP incorporation","Project report / CMA","PF / ESI return","Professional tax","Tender pack","Other"];
 const OFFICES=["Kolkata","Port Blair","Chandigarh"];
 const tone=s=>s==="Filed / Completed"||s==="Closed"?"ok":s==="Ready for review"||s==="Under review"?"gold":s==="Awaiting documents"?"warn":"";
@@ -153,6 +170,7 @@ async function loadAll(){
   S.bills=bl.data||[];S.tenders=tn.data||[];
   S.fees={};(fe.data||[]).forEach(f=>{S.fees[f.job_id]=f.fee;});
   const rc=await all('recurring','id');S.recurring=rc.data||[];
+  const cm=await all('job_comments','created_at');S.comments=cm.data||[];
   const ts=await all('timesheets','date',q=>q.gte('date',from));S.sheets={};(ts.data||[]).forEach(x=>{S.sheets[x.user_id+'|'+x.date]=x;});
   const me=S.staff[S.uid];S.isPartner=!!(me&&me.role==='Partner');
 }
@@ -239,7 +257,17 @@ function jobDetail(m,j){
     partnerExtras(m,j);
   }
   m.append(el('div','sec','Log time on this job'));
-  const row=el('div','btnrow');[15,30,60,120].forEach(mm=>{const b=el('button','btn ghost','+'+(mm>=60?mm/60+'h':mm+'m'));b.onclick=()=>addTime(j.id,mm,'');row.append(b);});m.append(row);
+  {const lb=el('button','btn ghost','Log time on this job');lb.onclick=()=>{S.sel=j.id;S.tq='';clearOpen();S.tab='Time';render();};m.append(lb);}
+  // ---- comments
+  m.append(el('div','sec','Comments'));
+  const cl0=el('div','list');const cms=(S.comments||[]).filter(c=>c.job_id===j.id);
+  if(!cms.length)cl0.append(el('div','empty','No comments yet.'));
+  cms.forEach(c=>{const r=el('div','row static');const L=el('div');L.style.minWidth='0';L.append(el('div','m',name(c.user_id)+' \u00B7 '+fmtTs(c.created_at)));const b=el('div','t',c.body);b.style.cssText='font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:2px';L.append(b);r.append(L);cl0.append(r);});
+  m.append(cl0);
+  const cta=el('textarea');cta.id='jd_comment';cta.rows=2;cta.placeholder='Write a comment for everyone on this job';cta.style.marginTop='8px';
+  const cpb=el('button','btn sm','Post comment');cpb.style.marginTop='8px';
+  cpb.onclick=async()=>{const t=(cta.value||'').trim();if(t.length<2)return toast('Write the comment first');cpb.disabled=true;const {error}=await sb.from('job_comments').insert({job_id:j.id,user_id:S.uid,body:t});if(error){toast(msg(error,'Could not post'));cpb.disabled=false;}else{toast('Comment posted');refresh();}};
+  m.append(cta,cpb);
   m.append(el('div','sec','Notes'));const ta=el('textarea');ta.id='jd_notes';ta.rows=3;ta.value=j.notes||'';ta.placeholder='Anything the team should know about this job';
   const sv=el('button','btn ghost sm','Save note');sv.style.marginTop='8px';sv.onclick=async()=>{if(await updateJob(j.id,{notes:ta.value}))toast('Saved');};m.append(ta,sv);
   if(S.isPartner){m.append(el('div','sec','Time on this job'));const l=el('div','list');const ents=S.time.filter(e=>e.job_id===j.id).sort((a,b)=>a.date<b.date?1:-1);if(!ents.length)l.append(el('div','empty','No time logged yet.'));ents.forEach(e=>{const r=el('div','row static');const L=el('div');L.append(el('div','t',name(e.user_id)),el('div','m',fmt(e.date)+(e.note?', '+e.note:'')));const R=el('div','r',hm(e.minutes));r.append(L,R);l.append(r);});m.append(l);}
@@ -313,9 +341,10 @@ function timeTab(m){
   const add=el('button','btn','Add to timesheet');add.style.width='100%';
   function upd(){
     const a=in2m(fi.value),b=in2m(ti.value);
-    const ok=!!S.sel&&a!=null&&b!=null&&b>a;
+    const need=S.sel&&S.sel!=='_other'&&(note.value||'').trim().length<5;
+    const ok=!!S.sel&&a!=null&&b!=null&&b>a&&!need;
     const what=S.sel==='_other'?('Office / other · '+(($('#t_act')&&$('#t_act').value)||S.act)):(sj?sj.client_name+' · '+sj.service:'');
-    summary.textContent=!S.sel?'Pick the job in step 1.':(!ok?'Set the start and finish times.':
+    summary.textContent=!S.sel?'Pick the job in step 1.':(!(a!=null&&b!=null&&b>a)?'Set the start and finish times.':need?'Write what you did. A few words are enough.':
       m2t(a)+' to '+m2t(b)+'  ·  '+hm(b-a)+'  ·  '+what+((note.value||'').trim()?'  ·  '+note.value.trim():''));
     add.disabled=!ok;
   }
@@ -562,10 +591,19 @@ function partnerToday(m){
   m.append(el('div','sec','Filing overdue and due this week'));const dl=el('div','list');const dd=over.concat(wk);
   if(!dd.length)dl.append(el('div','empty','Nothing overdue or due this week.'));dd.slice(0,40).forEach(j=>dl.append(jobRow(j,()=>{S.openJob=j.id;render();})));m.append(dl);
 }
+function recentComments(m){
+  const since=Date.now()-7*864e5;
+  const cs=(S.comments||[]).filter(c=>c.user_id!==S.uid&&new Date(c.created_at).getTime()>since&&S.jobs[c.job_id]).sort((a,b)=>a.created_at<b.created_at?1:-1).slice(0,8);
+  if(!cs.length)return;
+  m.append(el('div','sec','Comments on your jobs, last 7 days'));const l=el('div','list');
+  cs.forEach(c=>{const j=S.jobs[c.job_id];const r=el('button','row');const L=el('div');L.style.minWidth='0';L.append(el('div','t',j.client_name+' \u00B7 '+j.service),el('div','m',name(c.user_id)+', '+fmtTs(c.created_at)+': '+c.body));r.append(L);r.onclick=()=>{S.openJob=j.id;S.tab='Jobs';render();};l.append(r);});
+  m.append(l);
+}
 function staffToday(m){
   m.append(el('h1',null,greet()+', '+(S.me.name||'there').split(' ')[0]));
   const wait=pendingFor(S.uid);
   m.append(el('p','sub',wait.length+' job'+(wait.length===1?'':'s')+' waiting for you'));
+  recentComments(m);
   const td=today();const t=sumTime(S.uid,td,td);
   const card=el('button','row');card.style.background='var(--surf)';card.style.border='1px solid var(--line)';card.style.borderRadius='8px';
   const L=el('div');L.append(el('div','big',hm(t)));const shd=S.sheets[S.uid+'|'+today()];L.append(el('div','m','of 8:00 today. '+(shd&&shd.minutes===t?'Submitted.':'Tap to log and submit time.')));card.append(L);card.onclick=()=>{S.tab='Time';render();};m.append(card);
@@ -635,12 +673,16 @@ function reportTab(m){
       const tr=el('tr');
       tr.append(el('td',null,fmt(e.date)));
       const jc=el('td');jc.append(el('div','t',j?(j.service||''):(e.activity||'Office work')));
-      if(e.note)jc.append(el('div','m',e.note));
+      if(e.note)jc.append(el('div','m',e.note));else if(j){const nn=el('div','m','No description');nn.style.color='var(--bad)';jc.append(nn);}
       tr.append(jc);
       tr.append(el('td',null,j?(j.client_name+(j.period?' · '+j.period:'')):'—'));
       tr.append(el('td',null,e.billable===false||!j?'Non-billable':'Billable'));
-      tr.append(el('td',null,e.from_min!=null&&e.to_min!=null?(m2t(e.from_min)+' to '+m2t(e.to_min)):hm(e.minutes)));
+      const tc0=el('td');
+      if(e.from_min!=null&&e.to_min!=null)tc0.textContent=(from!==to?fmt(e.date)+' \u00B7 ':'')+m2t(e.from_min)+' to '+m2t(e.to_min);
+      else{tc0.textContent=(from!==to?fmt(e.date)+' \u00B7 ':'')+hm(e.minutes)+' \u00B7 no times given';tc0.style.color='var(--bad)';}
+      tr.append(tc0);
       const hc=el('td',null,dec(e.minutes));hc.style.textAlign='right';tr.append(hc);
+      if(j){tr.style.cursor='pointer';tr.title='Open this job';tr.onclick=()=>{clearOpen();S.openJob=j.id;S.tab='Jobs';render();window.scrollTo(0,0);};}
       tb.append(tr);
     });
     const tr=el('tr','tot');tr.append(el('td',null,''),el('td',null,'Total'),el('td',null,''),el('td',null,''),el('td',null,''));
