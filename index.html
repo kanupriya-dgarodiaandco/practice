@@ -142,7 +142,7 @@ const nowMin=()=>{const d=new Date();return Math.round((d.getHours()*60+d.getMin
 const lastEnd=(uid,date)=>{const e=S.time.filter(x=>x.user_id===uid&&x.date===date&&x.to_min!=null);return e.length?Math.max.apply(null,e.map(x=>x.to_min)):null;};
 const FLOW=["Not started","Awaiting documents","In progress","Ready for review","Under review","Filed / Completed","Closed"];
 const OPEN=s=>s!=="Filed / Completed"&&s!=="Closed";
-const APP_V=18;
+const APP_V=19;
 async function checkVersion(){try{const t=await fetch('./index.html?v='+Date.now(),{cache:'no-store'}).then(r=>r.text());const m=t.match(/const APP_V=(\d+);/);if(m&&Number(m[1])>APP_V){location.replace(location.pathname+'?v='+m[1]);}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkVersion();});setInterval(checkVersion,20*60*1000);
 const SERVICES=["GSTR-1","GSTR-3B","GSTR-7","GSTR-9 / 9C","PMT-06","GSTR-2B reconciliation","GST refund","GST registration / amendment","LUT filing","GST audit","VAT return (CITCO)","TDS return","TDS challan","TDS correction statement","Form 16 / 16A","TCS return","ITR","Advance tax calculation","Form 15CA / 15CB","Tax audit","Form 10B / 10BB","Income-tax appeal","Assessment / scrutiny","Notice / reply","Statutory audit","Government audit / accounts","Concurrent audit","Internal audit","Stock audit","Bank audit","Accounts finalisation","Book-keeping / Tally entry","Utilisation certificate","Certificate (net worth / turnover / other)","ROC","ROC - MGT-7","ROC - AOC-4","DIR-3 KYC","Company / LLP incorporation","Project report / CMA","PF / ESI return","Professional tax","Tender pack","Other"];
@@ -171,6 +171,7 @@ async function loadAll(){
   S.fees={};(fe.data||[]).forEach(f=>{S.fees[f.job_id]=f.fee;});
   const rc=await all('recurring','id');S.recurring=rc.data||[];
   const cm=await all('job_comments','created_at');S.comments=cm.data||[];
+  const sv=await all('services','name');S.services=sv.data||[];S.svc={};S.services.forEach(x=>{S.svc[x.name]=x;});
   const ts=await all('timesheets','date',q=>q.gte('date',from));S.sheets={};(ts.data||[]).forEach(x=>{S.sheets[x.user_id+'|'+x.date]=x;});
   const me=S.staff[S.uid];S.isPartner=!!(me&&me.role==='Partner');
 }
@@ -227,7 +228,7 @@ function newJobForm(m,presetClient){
   const f=el('div','form');f.style.marginTop='10px';
   const cl=Object.values(S.clients).sort((a,b)=>a.name.localeCompare(b.name));
   f.append(lab('Client'));const cs=el('select');cs.id='nj_client';cl.forEach(c=>{const o=el('option',null,c.name);o.value=c.id;cs.append(o);});if(presetClient)cs.value=presetClient;f.append(cs);
-  f.append(lab('Service'));const ss=el('select');ss.id='nj_service';SERVICES.forEach(s=>ss.append(el('option',null,s)));f.append(ss);
+  f.append(lab('Service'));const ss=el('select');ss.id='nj_service';serviceList().forEach(s=>ss.append(el('option',null,s)));f.append(ss);
   f.append(lab('Period'));const p=el('input');p.id='nj_period';p.placeholder='e.g. Nov 2026, Q3 FY 2026-27, FY 2025-26';f.append(p);
   f.append(lab('Due date'));const d=el('input');d.type='date';d.id='nj_due';f.append(d);
   f.append(lab('Assign to (tick one or more)'));const as=staffChecks('nj_assign',[]);f.append(as);
@@ -427,7 +428,7 @@ function nav(){
   const n=$('#nav');n.hidden=false;n.textContent='';
   const tabs=S.isPartner?['Today','Jobs','Team','Bills','More']:['Today','Jobs','Time','Bills'];
   const ic={Today:'M4 5h16v14H4zM4 9h16',Jobs:'M5 6h14M5 12h14M5 18h9',Time:'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 4v4l3 2',Team:'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a5 5 0 0 1 10 0m0 0a5 5 0 0 1 8 0',Bills:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',More:'M5 12h.01M12 12h.01M19 12h.01'};
-  const cur=S.openStaff?'Team':S.openBill?'Bills':(S.isPartner&&['Tenders','Clients','Time','Recurring','Timesheet'].indexOf(S.tab)>=0)||S.openTender?'More':S.tab;
+  const cur=S.openStaff?'Team':S.openBill?'Bills':(S.isPartner&&['Tenders','Clients','Time','Recurring','Timesheet','Services'].indexOf(S.tab)>=0)||S.openTender?'More':S.tab;
   for(const t of tabs){const b=el('button',cur===t?'on':'');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="'+ic[t]+'"/></svg>';b.append(document.createTextNode(t));b.onclick=()=>{clearOpen();S.tab=t;render();window.scrollTo(0,0);};n.append(b);}
 }
 function render(){
@@ -440,7 +441,7 @@ function render(){
   if(S.openDay&&S.isPartner)return dayDetail(m,S.openDay.uid,S.openDay.date);
   if(S.tab==='Timesheet')return reportTab(m);
   if(S.openStaff&&S.staff[S.openStaff]&&S.isPartner)return staffDetail(m,S.openStaff);
-  const map={Today:S.isPartner?partnerToday:staffToday,Jobs:jobsTab,Time:timeTab,Team:teamTab,Clients:clientsTab,Bills:billsTab,More:moreTab,Tenders:tendersTab,Recurring:recurringTab};
+  const map={Today:S.isPartner?partnerToday:staffToday,Jobs:jobsTab,Time:timeTab,Team:teamTab,Clients:clientsTab,Bills:billsTab,More:moreTab,Tenders:tendersTab,Recurring:recurringTab,Services:servicesTab};
   (map[S.tab]||map.Today)(m);
 }
 function jobRow(j,onclick,right){
@@ -456,7 +457,8 @@ function jobRow(j,onclick,right){
 // ---------- chain helpers ----------
 const COMPLIANCE=['GSTR-1','GSTR-3B','GSTR-7','GSTR-9 / 9C','PMT-06','GST refund','GST registration / amendment','LUT filing','VAT return (CITCO)','TDS return','TDS challan','TDS correction statement','Form 16 / 16A','TCS return','Form 15CA / 15CB','ROC','ROC - MGT-7','ROC - AOC-4','DIR-3 KYC','PF / ESI return','Professional tax'];
 const AUDIT=['Government audit / accounts','Concurrent audit','Internal audit','Tax audit','Statutory audit','Stock audit','Bank audit','GST audit','Form 10B / 10BB','Utilisation certificate'];
-function family(s){return COMPLIANCE.indexOf(s)>=0?'compliance':AUDIT.indexOf(s)>=0?'audit':'other';}
+function family(s){const v=S.svc&&S.svc[s];if(v)return v.family;return COMPLIANCE.indexOf(s)>=0?'compliance':AUDIT.indexOf(s)>=0?'audit':'other';}
+function serviceList(){const a=(S.services||[]).filter(x=>x.active).sort((x,y)=>(x.sort-y.sort)||x.name.localeCompare(y.name)).map(x=>x.name);return a.length?a:SERVICES;}
 function stepsOf(j){return S.steps[j.id]||[];}
 function lastStep(j){return stepsOf(j).reduce((a,s)=>Math.max(a,s.step),0);}
 function defsOf(j){return S.defs[family(j.service)]||[];}
@@ -631,6 +633,43 @@ function teamTab(m){
   m.append(l);
   m.append(el('div','note','Expected hours count Monday to Saturday at 8 hours a day. Time older than 45 days is not loaded here.'));
 }
+const FAMILIES=[['compliance','Filing \u2014 six steps, ends with filing and billing'],['audit','Audit \u2014 six steps, with field work and report'],['other','Simple \u2014 just open and closed']];
+function servicesTab(m){
+  if(!S.isPartner){m.append(el('div','empty','Partners only.'));return;}
+  m.append(el('h1',null,'Services'));
+  const all=(S.services||[]).slice().sort((x,y)=>(x.sort-y.sort)||x.name.localeCompare(y.name));
+  m.append(el('p','sub',all.filter(x=>x.active).length+' in use'+(all.some(x=>!x.active)?' \u00B7 '+all.filter(x=>!x.active).length+' hidden':'')+'. These are the kinds of work a job can be created for.'));
+  const f=el('div','form');
+  const n=field(f,'Add a service','sv_name','text','','Name as it should appear, e.g. Form 26QB');
+  f.append(lab('How the job moves'));const fs=el('select');fs.id='sv_family';FAMILIES.forEach(([v,t])=>{const o=el('option',null,t);o.value=v;fs.append(o);});f.append(fs);
+  const b=el('button','btn','Add service');b.style.cssText='width:100%;margin-top:10px';
+  b.onclick=async()=>{const nm=n.value.trim().replace(/\s+/g,' ');if(nm.length<2)return toast('Enter the name');
+    if(all.find(x=>x.name.toLowerCase()===nm.toLowerCase()))return toast('That service already exists');
+    b.disabled=true;const mx=all.reduce((a,x)=>Math.max(a,x.sort<9000?x.sort:0),0);
+    const {error}=await sb.from('services').insert({name:nm,family:fs.value,active:true,sort:mx+10});
+    if(error){toast(msg(error,'Could not add'));b.disabled=false;}else{toast('Service added');refresh();}};
+  f.append(b);m.append(f);
+  FAMILIES.forEach(([fam,title])=>{
+    const list=all.filter(x=>x.family===fam);if(!list.length)return;
+    m.append(el('div','sec',title.split(' \u2014 ')[0]+' ('+list.length+')'));m.append(el('div','m',title.split(' \u2014 ')[1]));
+    const l=el('div','list');l.style.marginTop='6px';
+    list.forEach(x=>{
+      const used=Object.values(S.jobs).filter(j=>j.service===x.name).length;
+      const r=el('div','row static');const L=el('div');L.style.cssText='flex:1;min-width:0';
+      const t=el('div','t',x.name);if(!x.active){t.style.color='var(--mute)';t.style.textDecoration='line-through';}
+      L.append(t,el('div','m',(used?used+' job'+(used===1?'':'s'):'No jobs yet')+(x.active?'':' \u00B7 hidden from the New job list')));
+      const sel=el('select');sel.style.cssText='flex:0 0 96px;width:96px;margin:0 8px 0 0;padding:6px';[['compliance','Filing'],['audit','Audit'],['other','Simple']].forEach(([v,t2])=>{const o=el('option',null,t2);o.value=v;if(v===x.family)o.selected=true;sel.append(o);});
+      sel.onchange=async()=>{const open=Object.values(S.jobs).filter(j=>j.service===x.name&&isOpen(j)&&stepsOf(j).length).length;
+        if(open){toast(open+' open job'+(open===1?' has':'s have')+' steps marked. Close them before changing the type.');sel.value=x.family;return;}
+        const {error}=await sb.from('services').update({family:sel.value}).eq('name',x.name);if(error){toast(msg(error,'Could not change'));sel.value=x.family;}else{toast('Changed');refresh();}};
+      const tg=el('button','btn ghost sm',x.active?'Hide':'Show');tg.style.flex='0 0 auto';
+      tg.onclick=async()=>{const {error}=await sb.from('services').update({active:!x.active}).eq('name',x.name);if(error)toast(msg(error,'Could not change'));else{toast(x.active?'Hidden':'Shown');refresh();}};
+      r.append(L,sel,tg);l.append(r);});
+    m.append(l);
+  });
+  m.append(el('div','note','A service cannot be renamed or deleted once jobs use it, because old jobs and timesheets refer to it by name. Hide it instead, and add a new one with the right name.'));
+}
+
 function reportTab(m){
   m.append(el('h1',null,'Timesheet'));
   const td=today();
@@ -892,7 +931,7 @@ function tenderDetail(m,t){
 function moreTab(m){
   m.append(el('h1',null,'More'));const l=el('div','list');
   const soon=S.tenders.filter(tSoon).length;
-  for(const [t,sub,go] of [['Tenders',soon+' closing within 7 days \u00B7 '+S.tenders.length+' in all','Tenders'],['Clients',Object.keys(S.clients).length+' clients','Clients'],['Recurring jobs',(S.recurring||[]).filter(r=>r.active).length+' created automatically on the 1st','Recurring'],['Timesheet report','Every entry, person by person, printable','Timesheet'],['My time','Log your own hours','Time']]){const r=el('button','row');const L=el('div');L.append(el('div','t',t),el('div','m',sub));r.append(L);r.onclick=()=>{S.tab=go;render();};l.append(r);}
+  for(const [t,sub,go] of [['Tenders',soon+' closing within 7 days \u00B7 '+S.tenders.length+' in all','Tenders'],['Clients',Object.keys(S.clients).length+' clients','Clients'],['Recurring jobs',(S.recurring||[]).filter(r=>r.active).length+' created automatically on the 1st','Recurring'],['Timesheet report','Every entry, person by person, printable','Timesheet'],['Services',(S.services||[]).filter(x=>x.active).length+' kinds of work you can create jobs for','Services'],['My time','Log your own hours','Time']]){const r=el('button','row');const L=el('div');L.append(el('div','t',t),el('div','m',sub));r.append(L);r.onclick=()=>{S.tab=go;render();};l.append(r);}
   m.append(l);
   m.append(el('div','note','GST, TDS and concurrent-audit jobs are created automatically at 6:00 am on the 1st of each month for every regular client. Quarterly jobs (TDS, QRMP GST, CITCO VAT) are created on 1 Jan, 1 Apr, 1 Jul and 1 Oct.'));
 }
