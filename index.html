@@ -142,7 +142,7 @@ const nowMin=()=>{const d=new Date();return Math.round((d.getHours()*60+d.getMin
 const lastEnd=(uid,date)=>{const e=S.time.filter(x=>x.user_id===uid&&x.date===date&&x.to_min!=null);return e.length?Math.max.apply(null,e.map(x=>x.to_min)):null;};
 const FLOW=["Not started","Awaiting documents","In progress","Ready for review","Under review","Filed / Completed","Closed"];
 const OPEN=s=>s!=="Filed / Completed"&&s!=="Closed";
-const APP_V=17;
+const APP_V=18;
 async function checkVersion(){try{const t=await fetch('./index.html?v='+Date.now(),{cache:'no-store'}).then(r=>r.text());const m=t.match(/const APP_V=(\d+);/);if(m&&Number(m[1])>APP_V){location.replace(location.pathname+'?v='+m[1]);}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkVersion();});setInterval(checkVersion,20*60*1000);
 const SERVICES=["GSTR-1","GSTR-3B","GSTR-7","GSTR-9 / 9C","PMT-06","GSTR-2B reconciliation","GST refund","GST registration / amendment","LUT filing","GST audit","VAT return (CITCO)","TDS return","TDS challan","TDS correction statement","Form 16 / 16A","TCS return","ITR","Advance tax calculation","Form 15CA / 15CB","Tax audit","Form 10B / 10BB","Income-tax appeal","Assessment / scrutiny","Notice / reply","Statutory audit","Government audit / accounts","Concurrent audit","Internal audit","Stock audit","Bank audit","Accounts finalisation","Book-keeping / Tally entry","Utilisation certificate","Certificate (net worth / turnover / other)","ROC","ROC - MGT-7","ROC - AOC-4","DIR-3 KYC","Company / LLP incorporation","Project report / CMA","PF / ESI return","Professional tax","Tender pack","Other"];
@@ -735,16 +735,16 @@ function dayDetail(m,uid,date){
   const js=el('select');js.id='dd_job';const o0=el('option',null,'Office / other');o0.value='';js.append(o0);
   sortedJobs(j=>isOpen(j)).slice(0,400).forEach(j=>{const o=el('option',null,j.client_name+' \u00B7 '+j.service+(j.period?' \u00B7 '+j.period:''));o.value=j.id;js.append(o);});
   f.append(lab('Job'));f.append(js);
-  f.append(lab('From and to (optional)'));const dtr=el('div','btnrow');
+  f.append(lab('From and to'));const dtr=el('div','btnrow');
   const df=el('input');df.type='time';df.step='300';df.id='dd_from';const dt=el('input');dt.type='time';dt.step='300';dt.id='dd_to';
   dtr.append(df,dt);f.append(dtr);
-  const mi=field(f,'Minutes (used if no times given)','dd_min','number','60');
   const nt=field(f,'Note','dd_note','text','','Why this is being added');
   const ab=el('button','btn','Add');ab.style.cssText='width:100%;margin-top:10px';
-  ab.onclick=async()=>{const mins=Number(mi.value);if(!(mins>0))return toast('Enter the minutes');ab.disabled=true;ab.textContent='Saving\u2026';
-    const fa=in2m(df.value),tb2=in2m(dt.value);
-    const row={user_id:uid,job_id:js.value||null,date:date,minutes:mins,note:(nt.value||'').trim(),billable:!!js.value};
-    if(fa!=null&&tb2!=null&&tb2>fa){row.from_min=fa;row.to_min=tb2;row.minutes=tb2-fa;}
+  ab.onclick=async()=>{const fa=in2m(df.value),tb2=in2m(dt.value);
+    if(fa==null||tb2==null)return toast('Set the start and finish time');
+    if(tb2<=fa)return toast('The finish time must be after the start time');
+    ab.disabled=true;ab.textContent='Saving\u2026';
+    const row={user_id:uid,job_id:js.value||null,date:date,minutes:tb2-fa,from_min:fa,to_min:tb2,note:(nt.value||'').trim(),billable:!!js.value};
     if(!js.value)row.activity='Office work';
     const {error}=await sb.from('time_entries').insert(row);
     if(error){toast(msg(error,'Could not add'));ab.disabled=false;ab.textContent='Add';}else{toast('Added');refresh();}};
@@ -802,11 +802,15 @@ function staffDetail(m,uid){
     f.append(lab('Date'));const dte=el('input');dte.type='date';dte.id='pt_date';dte.value=today();dte.max=today();dte.min=addDays(today(),-60);f.append(dte);
     f.append(lab('Job'));const js=el('select');js.id='pt_job';js.style.marginTop='4px';const o0=el('option',null,'Office / other');o0.value='';js.append(o0);
     sortedJobs(j=>isOpen(j)).slice(0,400).forEach(j=>{const o=el('option',null,j.client_name+' \u00B7 '+j.service+(j.period?' \u00B7 '+j.period:''));o.value=j.id;js.append(o);});f.append(js);
-    f.append(lab('Minutes'));const mi=el('input');mi.id='pt_min';mi.type='number';mi.min='5';mi.step='5';mi.value='60';f.append(mi);
+    f.append(lab('From and to'));const ptr=el('div','btnrow');const pf=el('input');pf.type='time';pf.step='300';pf.id='pt_from';const pt=el('input');pt.type='time';pt.step='300';pt.id='pt_to';ptr.append(pf,pt);f.append(ptr);
     f.append(lab('Note'));const nt=el('input');nt.id='pt_note';nt.placeholder='Why this is being added';f.append(nt);
     const ab=el('button','btn','Add to '+first+'\u2019s timesheet');ab.style.cssText='width:100%;margin-top:10px';
-    ab.onclick=async()=>{const mins=Number(mi.value);if(!(mins>0))return toast('Enter the minutes');ab.disabled=true;ab.textContent='Saving\u2026';
-      const {error}=await sb.from('time_entries').insert({user_id:uid,job_id:js.value||null,date:dte.value,minutes:mins,note:(nt.value||'').trim()});
+    ab.onclick=async()=>{const fa=in2m(pf.value),tb2=in2m(pt.value);
+      if(fa==null||tb2==null)return toast('Set the start and finish time');
+      if(tb2<=fa)return toast('The finish time must be after the start time');
+      ab.disabled=true;ab.textContent='Saving\u2026';
+      const prow={user_id:uid,job_id:js.value||null,date:dte.value,minutes:tb2-fa,from_min:fa,to_min:tb2,note:(nt.value||'').trim(),billable:!!js.value};if(!js.value)prow.activity='Office work';
+      const {error}=await sb.from('time_entries').insert(prow);
       if(error){toast(msg(error,'Could not add'));ab.disabled=false;ab.textContent='Add to '+first+'\u2019s timesheet';}else{toast('Added');refresh();}};
     f.append(ab);f.append(el('div','note','For a day '+first+' missed. It is recorded in the activity log under your name.'));
     m.append(f);
