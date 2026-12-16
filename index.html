@@ -142,7 +142,7 @@ const nowMin=()=>{const d=new Date();return Math.round((d.getHours()*60+d.getMin
 const lastEnd=(uid,date)=>{const e=S.time.filter(x=>x.user_id===uid&&x.date===date&&x.to_min!=null);return e.length?Math.max.apply(null,e.map(x=>x.to_min)):null;};
 const FLOW=["Not started","Awaiting documents","In progress","Ready for review","Under review","Filed / Completed","Closed"];
 const OPEN=s=>s!=="Filed / Completed"&&s!=="Closed";
-const APP_V=21;
+const APP_V=22;
 async function checkVersion(){try{const t=await fetch('./index.html?v='+Date.now(),{cache:'no-store'}).then(r=>r.text());const m=t.match(/const APP_V=(\d+);/);if(m&&Number(m[1])>APP_V){location.replace(location.pathname+'?v='+m[1]);}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkVersion();});setInterval(checkVersion,20*60*1000);
 const SERVICES=["GSTR-1","GSTR-3B","GSTR-7","GSTR-9 / 9C","PMT-06","GSTR-2B reconciliation","GST refund","GST registration / amendment","LUT filing","GST audit","VAT return (CITCO)","TDS return","TDS challan","TDS correction statement","Form 16 / 16A","TCS return","ITR","Advance tax calculation","Form 15CA / 15CB","Tax audit","Form 10B / 10BB","Income-tax appeal","Assessment / scrutiny","Notice / reply","Statutory audit","Government audit / accounts","Concurrent audit","Internal audit","Stock audit","Bank audit","Accounts finalisation","Book-keeping / Tally entry","Utilisation certificate","Certificate (net worth / turnover / other)","ROC","ROC - MGT-7","ROC - AOC-4","DIR-3 KYC","Company / LLP incorporation","Project report / CMA","PF / ESI return","Professional tax","Tender pack","Other"];
@@ -829,12 +829,41 @@ function staffDetail(m,uid){
   const tiles=el('div','tiles');tiles.style.gridTemplateColumns='repeat(3,1fr)';
   for(const [n,l,c] of [[hrs(st.mins)+' h','of '+hrs(st.exp)+' h expected',st.util<0.75?'bad':''],[Math.round(st.util*100)+'%','time accounted',st.util<0.75?'bad':''],[st.pend.length,'waiting on '+first,st.pend.length?'warn':'']]){const t=el('div','tile '+c);t.style.cursor='default';t.append(el('div','n',String(n)),el('div','l',l));tiles.append(t);}
   m.append(tiles);
-  const ents=S.time.filter(e=>e.user_id===uid&&e.date>=st.a&&e.date<=st.b);
-  m.append(el('div','sec','Day by day'));const dl=el('div','list');
-  for(let x=st.a;x<=st.b;x=addDays(x,1)){const d=new Date(x+'T00:00:00');const mm=ents.filter(e=>e.date===x).reduce((a,e)=>a+e.minutes,0);if(d.getDay()===0&&!mm)continue;const lo=mm<360;
+  const entsAll=S.time.filter(e=>e.user_id===uid&&e.date>=st.a&&e.date<=st.b);
+  // ---- filters
+  const sf=S.sf||(S.sf={q:'',fam:'',svc:'',cli:''});
+  const fq=(sf.q||'').trim().toLowerCase();
+  const filtering=!!(fq||sf.fam||sf.svc||sf.cli);
+  const mj=j=>{
+    if(!j)return !sf.svc&&!sf.cli&&(!sf.fam||sf.fam==='office')&&(!fq||'office other non-billable'.indexOf(fq)>=0);
+    if(sf.fam&&(sf.fam==='office'||family(j.service)!==sf.fam))return false;
+    if(sf.svc&&j.service!==sf.svc)return false;
+    if(sf.cli&&j.client_id!==sf.cli)return false;
+    if(fq&&((j.client_name||'')+' '+(j.service||'')+' '+(j.period||'')+' '+((S.clients[j.client_id]||{}).grp||'')).toLowerCase().indexOf(fq)<0)return false;
+    return true;};
+  const ents=entsAll.filter(e=>mj(e.job_id?S.jobs[e.job_id]:null));
+  const pendF=st.pend.filter(mj), awF=st.aw.filter(mj);
+  const pool=[];entsAll.forEach(e=>{if(e.job_id&&S.jobs[e.job_id])pool.push(S.jobs[e.job_id]);});st.pend.forEach(j=>pool.push(j));st.aw.forEach(j=>pool.push(j));
+  const svcs=[...new Set(pool.map(j=>j.service))].sort();const clis={};pool.forEach(j=>{clis[j.client_id]=j.client_name;});
+  m.append(el('div','sec','Filter'));
+  const fb=el('div','form');
+  const fi=el('input');fi.id='sf_q';fi.setAttribute('autocomplete','off');fi.placeholder='Search client, service or period';fi.value=sf.q||'';
+  let ft=null;fi.oninput=()=>{sf.q=fi.value;clearTimeout(ft);ft=setTimeout(()=>{render();const e=$('#sf_q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}},350);};
+  fb.append(fi);
+  const mk=(id,first0,opts,val,set)=>{const x=el('select');x.id=id;x.style.marginTop='8px';const o0=el('option',null,first0);o0.value='';x.append(o0);opts.forEach(([v,t])=>{const o=el('option',null,t);o.value=v;if(v===val)o.selected=true;x.append(o);});x.onchange=()=>{set(x.value);render();};return x;};
+  fb.append(mk('sf_fam','All job types',[['compliance','Filing (returns and forms)'],['audit','Audit'],['other','Simple (one-off work)'],['office','Office / other, non-billable']],sf.fam,v=>{sf.fam=v;}));
+  fb.append(mk('sf_svc','All services',svcs.map(x=>[x,x]),sf.svc,v=>{sf.svc=v;}));
+  fb.append(mk('sf_cli','All clients',Object.keys(clis).sort((x,y)=>clis[x].localeCompare(clis[y])).map(k=>[k,clis[k]]),sf.cli,v=>{sf.cli=v;}));
+  if(filtering){const fm=ents.reduce((x,e)=>x+e.minutes,0);
+    const sm0=el('div','notice',hm(fm)+' ('+hrs(fm)+' h) in '+ents.length+' entr'+(ents.length===1?'y':'ies')+' \u00B7 '+pendF.length+' waiting \u00B7 '+Math.round(fm/Math.max(1,st.mins)*100)+'% of '+first+'\u2019s time in this period');sm0.style.marginTop='10px';fb.append(sm0);
+    const cl1=el('button','btn ghost sm','Clear filters');cl1.style.marginTop='8px';cl1.onclick=()=>{S.sf={q:'',fam:'',svc:'',cli:''};render();};fb.append(cl1);}
+  m.append(fb);
+  m.append(el('div','sec','Day by day'+(filtering?' (filtered work only)':'')));const dl=el('div','list');
+  for(let x=st.a;x<=st.b;x=addDays(x,1)){const d=new Date(x+'T00:00:00');const mm=ents.filter(e=>e.date===x).reduce((a,e)=>a+e.minutes,0);if(d.getDay()===0&&!mm)continue;const lo=!filtering&&mm<360;
     const r=el('div','row static');const a=el('div','m',d.toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'}));a.style.flex='0 0 92px';const v=el('div','r',hm(mm));if(lo&&x<today())v.style.color='var(--bad)';
     const dsh=S.sheets[uid+'|'+x];const sm=el('div','m');sm.style.cssText='flex:0 0 112px;text-align:right';
-    if(dsh&&dsh.minutes===mm){sm.textContent='submitted';}
+    if(filtering){}
+    else if(dsh&&dsh.minutes===mm){sm.textContent='submitted';}
     else if(dsh){sm.textContent='changed after submit';sm.style.color='var(--bad)';}
     else if(mm&&x<today()){sm.textContent='not submitted';sm.style.color='var(--warn)';}
     r.append(a,hbar(mm/480,lo&&x<today()),sm,v);
@@ -843,20 +872,21 @@ function staffDetail(m,uid){
   m.append(dl);
   m.append(el('div','sec','Where the time went'));const wl=el('div','list');const by={};
   ents.forEach(e=>{const k=e.job_id||'_other';by[k]=(by[k]||0)+e.minutes;});
+  const base=Math.max(1,filtering?ents.reduce((x,e)=>x+e.minutes,0):st.mins);
   const keys=Object.keys(by).sort((a,b)=>by[b]-by[a]);
   if(!keys.length)wl.append(el('div','empty','No time logged in this period.'));
-  keys.forEach(k=>{const j=S.jobs[k];const r=el(j?'button':'div','row'+(j?'':' static'));const L=el('div');L.style.minWidth='0';L.style.flex='1';L.append(el('div','t',j?j.client_name:'Office / other'),el('div','m',j?(j.service+(j.period?', '+j.period:'')):'Not against a client job'));const hb=hbar(by[k]/Math.max(1,st.mins));hb.style.marginTop='6px';L.append(hb);const R=el('div','r',hm(by[k])+' \u00B7 '+Math.round(by[k]/Math.max(1,st.mins)*100)+'%');r.append(L,R);if(j)r.onclick=()=>{S.openJob=j.id;render();};wl.append(r);});
+  keys.forEach(k=>{const j=S.jobs[k];const r=el(j?'button':'div','row'+(j?'':' static'));const L=el('div');L.style.minWidth='0';L.style.flex='1';L.append(el('div','t',j?j.client_name:'Office / other'),el('div','m',j?(j.service+(j.period?', '+j.period:'')):'Not against a client job'));const hb=hbar(by[k]/base);hb.style.marginTop='6px';L.append(hb);const R=el('div','r',hm(by[k])+' \u00B7 '+Math.round(by[k]/base*100)+'%');r.append(L,R);if(j)r.onclick=()=>{S.openJob=j.id;render();};wl.append(r);});
   m.append(wl);
   const doneJobs={};for(const id in S.steps)for(const sp of S.steps[id])if(sp.done_by===uid&&sp.done_at.slice(0,10)>=st.a&&sp.done_at.slice(0,10)<=st.b)doneJobs[id]=(doneJobs[id]||[]).concat(sp);
   const noProg=keys.filter(k=>k!=='_other'&&S.jobs[k]&&!doneJobs[k]&&isOpen(S.jobs[k])&&by[k]>=60);
   if(noProg.length){m.append(el('div','sec','Time logged, no step completed'));const nl=el('div','list');noProg.forEach(k=>{const j=S.jobs[k];nl.append(jobRow(j,()=>{S.openJob=j.id;render();},hm(by[k])+' logged'));});m.append(nl);}
-  m.append(el('div','sec','Waiting on '+first+' ('+st.pend.length+')'));const pl=el('div','list');
-  if(!st.pend.length)pl.append(el('div','empty','Nothing is waiting on '+first+'.'));
-  st.pend.slice().sort((a,b)=>waitDays(b)-waitDays(a)).slice(0,60).forEach(j=>pl.append(jobRow(j,()=>{S.openJob=j.id;render();},waitDays(j)+' d waiting')));m.append(pl);
-  if(st.aw.length){const awLate=st.aw.filter(j=>j.due&&daysTo(j.due)<0);m.append(el('div','sec','Awaiting client ('+st.aw.length+(awLate.length?', '+awLate.length+' already past due':'')+')'));
-    if(awLate.length)m.append(el('div','notice',awLate.length+' of these is past its due date. The client has not replied, but the filing is still late.'));const al=el('div','list');st.aw.slice().sort((a,b)=>awaitDays(b)-awaitDays(a)).forEach(j=>al.append(jobRow(j,()=>{S.openJob=j.id;render();},(j.client_reminders||0)+' reminders')));m.append(al);}
-  const dk=Object.keys(doneJobs);
-  m.append(el('div','sec','Steps completed ('+st.done+')'));const cl=el('div','list');
+  m.append(el('div','sec','Waiting on '+first+' ('+pendF.length+(filtering?' of '+st.pend.length:'')+')'));const pl=el('div','list');
+  if(!pendF.length)pl.append(el('div','empty','Nothing is waiting on '+first+'.'));
+  pendF.slice().sort((a,b)=>waitDays(b)-waitDays(a)).slice(0,100).forEach(j=>pl.append(jobRow(j,()=>{S.openJob=j.id;render();},waitDays(j)+' d waiting')));m.append(pl);
+  if(awF.length){const awLate=awF.filter(j=>j.due&&daysTo(j.due)<0);m.append(el('div','sec','Awaiting client ('+awF.length+(awLate.length?', '+awLate.length+' already past due':'')+')'));
+    if(awLate.length)m.append(el('div','notice',awLate.length+' of these is past its due date. The client has not replied, but the filing is still late.'));const al=el('div','list');awF.slice().sort((a,b)=>awaitDays(b)-awaitDays(a)).forEach(j=>al.append(jobRow(j,()=>{S.openJob=j.id;render();},(j.client_reminders||0)+' reminders')));m.append(al);}
+  const dk=Object.keys(doneJobs).filter(id=>S.jobs[id]&&mj(S.jobs[id]));
+  m.append(el('div','sec','Steps completed ('+(filtering?dk.reduce((x,id)=>x+doneJobs[id].length,0):st.done)+')'));const cl=el('div','list');
   if(!dk.length)cl.append(el('div','empty','No steps completed in this period.'));
   dk.slice(0,30).forEach(id=>{const j=S.jobs[id];if(!j)return;doneJobs[id].forEach(sp=>{const d=(S.defs[family(j.service)]||[]).find(x=>x.step===sp.step);const r=el('div','row static');const L=el('div');L.append(el('div','t',j.client_name+' \u00B7 '+j.service),el('div','m',(d?d.label:'Step '+sp.step)+' \u00B7 '+fmtTs(sp.done_at)));r.append(L);cl.append(r);});});
   m.append(cl);
