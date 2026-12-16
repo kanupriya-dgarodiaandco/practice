@@ -142,7 +142,7 @@ const nowMin=()=>{const d=new Date();return Math.round((d.getHours()*60+d.getMin
 const lastEnd=(uid,date)=>{const e=S.time.filter(x=>x.user_id===uid&&x.date===date&&x.to_min!=null);return e.length?Math.max.apply(null,e.map(x=>x.to_min)):null;};
 const FLOW=["Not started","Awaiting documents","In progress","Ready for review","Under review","Filed / Completed","Closed"];
 const OPEN=s=>s!=="Filed / Completed"&&s!=="Closed";
-const APP_V=19;
+const APP_V=20;
 async function checkVersion(){try{const t=await fetch('./index.html?v='+Date.now(),{cache:'no-store'}).then(r=>r.text());const m=t.match(/const APP_V=(\d+);/);if(m&&Number(m[1])>APP_V){location.replace(location.pathname+'?v='+m[1]);}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkVersion();});setInterval(checkVersion,20*60*1000);
 const SERVICES=["GSTR-1","GSTR-3B","GSTR-7","GSTR-9 / 9C","PMT-06","GSTR-2B reconciliation","GST refund","GST registration / amendment","LUT filing","GST audit","VAT return (CITCO)","TDS return","TDS challan","TDS correction statement","Form 16 / 16A","TCS return","ITR","Advance tax calculation","Form 15CA / 15CB","Tax audit","Form 10B / 10BB","Income-tax appeal","Assessment / scrutiny","Notice / reply","Statutory audit","Government audit / accounts","Concurrent audit","Internal audit","Stock audit","Bank audit","Accounts finalisation","Book-keeping / Tally entry","Utilisation certificate","Certificate (net worth / turnover / other)","ROC","ROC - MGT-7","ROC - AOC-4","DIR-3 KYC","Company / LLP incorporation","Project report / CMA","PF / ESI return","Professional tax","Tender pack","Other"];
@@ -243,13 +243,21 @@ function newJobForm(m,presetClient){
 function jobDetail(m,j){
   const back=el('button','back',S.openClient?'‹ '+(S.clients[S.openClient]||{}).name:'‹ Back');back.onclick=()=>{S.openJob=null;render();};m.append(back);
   const h=el('h1',null,j.client_name||'');h.style.cursor='pointer';h.title='Open client';h.onclick=()=>{S.openClient=j.client_id;S.openJob=null;render();};m.append(h);m.append(el('p','sub',j.service+(j.period?', '+j.period:'')));
-  const st=el('div','stepper');const idx=FLOW.indexOf(j.status);if(isChain(j)){for(let i=1;i<=6;i++)st.append(el('i',i<=lastStep(j)?'on':''));}else{FLOW.forEach((s,i)=>st.append(el('i',i<=idx?'on':'')));}m.append(st);
+  const st=el('div','stepper');const idx=FLOW.indexOf(j.status);if(isChain(j)){for(let i=1;i<=6;i++)st.append(el('i',i<=lastStep(j)?'on':''));}else{{const S5=['Not started','In progress','Ready for review','Filed / Completed','Closed'];const c5=S5.indexOf(j.status==='Awaiting documents'?'In progress':(j.status==='Under review'?'Ready for review':j.status));S5.forEach((x,i)=>st.append(el('i',i<=c5?'on':'')));}}m.append(st);
   const kv=el('div','kv');for(const [k,v] of [['Stage',stepPill(j)[0]],['Due',fmt(j.due)],['Assigned to',who(j)],['Hours logged',hrs(jobMinutes(j.id))+' h']]){const d=el('div');d.append(el('span',null,k),document.createTextNode(v));kv.append(d);}m.append(kv);
   if(isChain(j)){chainBlock(m,j);}else{
   const canMove=S.isPartner||isMine(j,S.uid);
-  const next=FLOW[idx+1];const partnerOnly={'Ready for review':true,'Under review':true};
-  if(next&&canMove){const allowed=S.isPartner||!partnerOnly[j.status];const b=el('button','btn','Move to '+next);b.disabled=!allowed;b.onclick=()=>setStatus(j,next);m.append(b);if(!allowed)m.append(el('div','note','Only a partner moves a job out of review.'));}
-  if(idx>0&&S.isPartner){const b=el('button','btn ghost sm','Back to '+FLOW[idx-1]);b.style.marginLeft='8px';b.onclick=()=>setStatus(j,FLOW[idx-1]);m.append(b);}
+  const SIMPLE=[['Not started','Not started'],['In progress','In progress'],['Ready for review','Ready for review'],['Filed / Completed','Completed'],['Closed','Closed']];
+  const cur=j.status==='Awaiting documents'?'In progress':(j.status==='Under review'?'Ready for review':j.status);
+  const ci=SIMPLE.findIndex(x=>x[0]===cur);
+  m.append(el('div','sec','Stage'));
+  const sr=el('div','chips');sr.style.flexWrap='wrap';sr.style.overflow='visible';
+  SIMPLE.forEach(([v,lab2],k)=>{const partnerStage=(k>=3);const b=el('button','chip'+(k===ci?' on':''),(k+1)+'. '+lab2);
+    b.disabled=!canMove||(partnerStage&&!S.isPartner)||(!S.isPartner&&ci>=3);
+    b.onclick=()=>{if(k!==ci)setStatus(j,v);};sr.append(b);});
+  m.append(sr);
+  m.append(el('div','note',S.isPartner?'Tap a stage to move the job there. Completed means the work is done and the job leaves the open lists. Closed means nothing more is due on it, billing included.':'Move the job as you work. When your part is done, set it to Ready for review. A partner marks it Completed and closes it.'));
+  if(S.isPartner&&cur!=='Closed'){const cb=el('button','btn','Close this job');cb.style.marginTop='10px';cb.onclick=()=>setStatus(j,'Closed');m.append(cb);}
   }
   if(S.isPartner){
     m.append(el('div','sec','Assign'));const box=staffChecks('jd_assign',assignees(j));box.addEventListener('change',async()=>{const v=checked(box);if(await updateJob(j.id,{assignees:v,assign_hints:v.length?[]:hints(j)}))toast('Assigned');});m.append(box);
