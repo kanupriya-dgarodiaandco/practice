@@ -142,7 +142,7 @@ const nowMin=()=>{const d=new Date();return Math.round((d.getHours()*60+d.getMin
 const lastEnd=(uid,date)=>{const e=S.time.filter(x=>x.user_id===uid&&x.date===date&&x.to_min!=null);return e.length?Math.max.apply(null,e.map(x=>x.to_min)):null;};
 const FLOW=["Not started","Awaiting documents","In progress","Ready for review","Under review","Filed / Completed","Closed"];
 const OPEN=s=>s!=="Filed / Completed"&&s!=="Closed";
-const APP_V=22;
+const APP_V=23;
 async function checkVersion(){try{const t=await fetch('./index.html?v='+Date.now(),{cache:'no-store'}).then(r=>r.text());const m=t.match(/const APP_V=(\d+);/);if(m&&Number(m[1])>APP_V){location.replace(location.pathname+'?v='+m[1]);}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkVersion();});setInterval(checkVersion,20*60*1000);
 const SERVICES=["GSTR-1","GSTR-3B","GSTR-7","GSTR-9 / 9C","PMT-06","GSTR-2B reconciliation","GST refund","GST registration / amendment","LUT filing","GST audit","VAT return (CITCO)","TDS return","TDS challan","TDS correction statement","Form 16 / 16A","TCS return","ITR","Advance tax calculation","Form 15CA / 15CB","Tax audit","Form 10B / 10BB","Income-tax appeal","Assessment / scrutiny","Notice / reply","Statutory audit","Government audit / accounts","Concurrent audit","Internal audit","Stock audit","Bank audit","Accounts finalisation","Book-keeping / Tally entry","Utilisation certificate","Certificate (net worth / turnover / other)","ROC","ROC - MGT-7","ROC - AOC-4","DIR-3 KYC","Company / LLP incorporation","Project report / CMA","PF / ESI return","Professional tax","Tender pack","Other"];
@@ -718,13 +718,36 @@ function reportTab(m){
   const f2=el('input');f2.type='date';f2.value=S.rpTo;f2.max=td;f2.onchange=()=>{S.rpTo=f2.value;S.rpSpan='-';render();};
   rr.append(f1,f2);m.append(rr);
   const from=S.rpFrom,to=S.rpTo;
-  const rows=S.time.filter(e=>e.date>=from&&e.date<=to&&(S.isPartner||e.user_id===S.uid));
+  const rowsAll=S.time.filter(e=>e.date>=from&&e.date<=to&&(S.isPartner||e.user_id===S.uid));
+  const rf=S.tsf||(S.tsf={uid:'',q:'',fam:'',svc:'',cli:''});const rq=(rf.q||'').trim().toLowerCase();
+  const rfilt=!!(rf.uid||rq||rf.fam||rf.svc||rf.cli);
+  const rmj=(j,e)=>{
+    if(!j){if(rf.svc||rf.cli||(rf.fam&&rf.fam!=='office'))return false;return !rq||('office other non-billable '+(e.activity||'')+' '+(e.note||'')).toLowerCase().indexOf(rq)>=0;}
+    if(rf.fam&&(rf.fam==='office'||family(j.service)!==rf.fam))return false;
+    if(rf.svc&&j.service!==rf.svc)return false;
+    if(rf.cli&&j.client_id!==rf.cli)return false;
+    if(rq&&((j.client_name||'')+' '+(j.service||'')+' '+(j.period||'')+' '+((S.clients[j.client_id]||{}).grp||'')+' '+(e.note||'')).toLowerCase().indexOf(rq)<0)return false;
+    return true;};
+  const rows=rowsAll.filter(e=>(!rf.uid||e.user_id===rf.uid)&&rmj(e.job_id?S.jobs[e.job_id]:null,e));
+  {const fb=el('div','form');fb.style.marginTop='10px';
+   const mk=(id,first0,opts,val,set)=>{const x=el('select');x.id=id;x.style.marginTop='8px';const o0=el('option',null,first0);o0.value='';x.append(o0);opts.forEach(([v,t])=>{const o=el('option',null,t);o.value=v;if(v===val)o.selected=true;x.append(o);});x.onchange=()=>{set(x.value);render();};return x;};
+   if(S.isPartner){const people=Object.keys(S.staff).filter(u=>S.staff[u].active).sort((x,y)=>(S.staff[x].name||'').localeCompare(S.staff[y].name||'')).map(u=>[u,S.staff[u].name]);
+     const ps=mk('rf_uid','All staff',people,rf.uid,v=>{rf.uid=v;});ps.style.marginTop='0';fb.append(ps);}
+   const fi=el('input');fi.id='rf_q';fi.setAttribute('autocomplete','off');fi.placeholder='Search client, service or description';fi.value=rf.q||'';if(S.isPartner)fi.style.marginTop='8px';
+   let ft=null;fi.oninput=()=>{rf.q=fi.value;clearTimeout(ft);ft=setTimeout(()=>{render();const e=$('#rf_q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}},350);};fb.append(fi);
+   const pj=rowsAll.filter(e=>e.job_id&&S.jobs[e.job_id]).map(e=>S.jobs[e.job_id]);
+   const svcs=[...new Set(pj.map(j=>j.service))].sort();const clis={};pj.forEach(j=>{clis[j.client_id]=j.client_name;});
+   fb.append(mk('rf_fam','All job types',[['compliance','Filing (returns and forms)'],['audit','Audit'],['other','Simple (one-off work)'],['office','Office / other, non-billable']],rf.fam,v=>{rf.fam=v;}));
+   fb.append(mk('rf_svc','All services',svcs.map(x=>[x,x]),rf.svc,v=>{rf.svc=v;}));
+   fb.append(mk('rf_cli','All clients',Object.keys(clis).sort((x,y)=>clis[x].localeCompare(clis[y])).map(k=>[k,clis[k]]),rf.cli,v=>{rf.cli=v;}));
+   if(rfilt){const cl1=el('button','btn ghost sm','Clear filters');cl1.style.marginTop='8px';cl1.onclick=()=>{S.tsf={uid:'',q:'',fam:'',svc:'',cli:''};render();};fb.append(cl1);}
+   m.append(fb);}
   const byUser={};rows.forEach(e=>{(byUser[e.user_id]=byUser[e.user_id]||[]).push(e);});
-  if(S.isPartner)Object.keys(S.staff).forEach(u=>{const st=S.staff[u];if(st.active&&st.role!=='Partner'&&!byUser[u])byUser[u]=[];});
+  if(S.isPartner&&!(rq||rf.fam||rf.svc||rf.cli))Object.keys(S.staff).forEach(u=>{const st=S.staff[u];if(st.active&&st.role!=='Partner'&&!byUser[u]&&(!rf.uid||rf.uid===u))byUser[u]=[];});
   const silent=Object.keys(byUser).filter(u=>!byUser[u].length);
   const uids=Object.keys(byUser).sort((a2,b2)=>((S.staff[a2]||{}).name||'').localeCompare(((S.staff[b2]||{}).name||'')));
   const grand=rows.reduce((a2,e)=>a2+e.minutes,0);
-  m.append(el('div','sub','From '+fmt(from)+' to '+fmt(to)+'  ·  '+rows.length+' entries  ·  '+dec(grand)+' hours'));
+  m.append(el('div','sub','From '+fmt(from)+' to '+fmt(to)+'  ·  '+rows.length+' entries  ·  '+dec(grand)+' hours'+(rfilt?'  \u00B7  filtered from '+rowsAll.length:'')));
   if(silent.length){const w=el('div','notice',(from===to&&to===td?'Nothing logged yet today by ':'Nothing logged in this period by ')+silent.map(u=>(S.staff[u].name||'').split(' ')[0]).join(', ')+'.');w.style.marginTop='10px';m.append(w);}
   if(!rows.length&&!silent.length){m.append(el('div','empty','Nothing logged in this period.'));return;}
   const wrap=el('div');wrap.id='rpt';
